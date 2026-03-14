@@ -1,0 +1,7 @@
+requests
+sqlalchemy
+pymysql
+python-dotenv
+litellm
+OWSLib
+Pillow

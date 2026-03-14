@@ -1,0 +1,39 @@
+# pv_dach.toml – Konfiguration für PV D-A-CH Vision-Pipeline
+
+[imagery]
+zoom = 19
+bbox_radius_m = 60
+image_size = 768
+tile_request_timeout = 10
+tile_rate_limit = 2
+
+[vision]
+model = "gemini/gemini-flash-latest"
+fallback_models = ["openai/gpt-4o-mini", "anthropic/claude-haiku-4-5"]
+max_retries = 3
+request_timeout = 30
+batch_size = 10
+include_certainty = true
+store_image_blob = false
+
+system_instruction = """
+Du bist ein Experte für Gebäude- und Dachanalyse anhand von Satellitenbildern.
+Das Bild zeigt einen Ausschnitt von ca. 120x120 Metern (Zoom 19).
+Antworte AUSSCHLIESSLICH im JSON-Format. Kein Markdown, kein Text drumherum, keine Codeblöcke.
+Wenn include_certainty aktiv ist, gib für jedes Feld zusätzlich ein <feldname>_certainty (0.0-1.0) an.
+"""
+
+[vision.questions]
+roof_area_total_sqm = { type = "float", question = "Schätze die Gesamtdachfläche des Gebäudes in Quadratmetern. Nutze die Bildskala (ca. 120m Breite) als Referenz." }
+roof_area_usable_sqm = { type = "float", question = "Schätze die nutzbare PV-Fläche in Quadratmetern. Abzüge: Hindernisse (Kamine, Dachfenster, Gauben, Antennen), Dachrand (mind. 50cm), verschattete Bereiche, zu steile oder ungünstig ausgerichtete Teilflächen." }
+potential_module_count = { type = "int", question = "Wie viele Standard-PV-Module (1.8m x 1.1m, Mindestabstand 20mm zwischen Modulen, 50cm Abstand zum Dachrand) passen auf die nutzbare Fläche? Berücksichtige die Dachform und -neigung." }
+pv_present = { type = "bool", question = "Ist Photovoltaik (PV) auf dem Dach installiert? Solarthermie ist KEIN PV." }
+building_description = { type = "string", question = "Beschreibe das Gebäude in einem kurzen Satz. Verwende Begriffe aus der bereitgestellten Liste." }
+dominant_orientation = { type = "string", question = "Hauptausrichtung der größten nutzbaren Dachfläche: N, S, E, W, NE, NW, SE, SW oder flat (bei Flachdach)." }
+shading_score = { type = "float", question = "Verschattungsgrad des Dachs durch umliegende Gebäude, Bäume oder Geländeerhebungen. 0.0 = keine erkennbare Verschattung, 1.0 = Dach komplett im Schatten." }
+
+[vision.building_types]
+terms = "Einfamilienhaus, Doppelhaushälfte, Reihenhaus, Mehrfamilienhaus, Wohnblock, Scheune, Stall, Fabrikanlage, Lagerhalle, Werkstatt, Gewerbegebäude, Bürogebäude, Altbau, Neubau, Bungalow, Hochhaus, Kirche, öffentliches Gebäude, Schule, Kindergarten, Sporthalle, Garage, Carport, Gartenhaus, Supermarkt, Tankstelle"
+
+[export]
+exclude_columns = ["sat_image_blob", "id"]

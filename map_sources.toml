@@ -1,0 +1,91 @@
+# map_sources.toml – Kartenquellen für PV D-A-CH
+# 
+# Dieses File definiert welche Satellitenbilder/Luftbilder pro PLZ oder Region
+# verwendet werden. Das Skript pv_dach.py liest diese Datei und wählt die
+# passende Quelle für jede PLZ.
+#
+# Priorität: plz-spezifisch > land-spezifisch > default
+#
+# Typen:
+#   xyz  = Tile-Server (z.B. ESRI, OSM) mit {z}/{x}/{y} Platzhaltern
+#   wms  = Web Map Service (z.B. Landesämter) mit GetMap-Requests
+#   wmts = Web Map Tile Service (z.B. basemap.at)
+#
+# Gepflegt durch: Agent mit SKILL.md (map-sources-finder)
+# Oder manuell: URL eintragen, Typ angeben, fertig.
+
+# ─────────────────────────────────────────────
+# DEFAULT (Fallback wenn nichts Spezifisches definiert ist)
+# ─────────────────────────────────────────────
+
+[default]
+url = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+type = "xyz"
+name = "ESRI World Imagery"
+resolution = "~30cm"
+notes = "Kostenlos, kein API-Key, weltweit verfügbar. Aktualität variiert (1-3 Jahre)."
+
+# ─────────────────────────────────────────────
+# LÄNDERSPEZIFISCH (gilt für alle PLZs eines Landes)
+# ─────────────────────────────────────────────
+
+[land.AT]
+url = "https://maps.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg"
+type = "xyz"
+name = "basemap.at Orthofoto"
+resolution = "30cm"
+notes = "Offizielles österreichisches Orthofoto. Kostenlos, Open Data. Sehr aktuell."
+
+[land.CH]
+url = "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage-product/default/current/3857/{z}/{x}/{y}.jpeg"
+type = "xyz"
+name = "swisstopo SWISSIMAGE"
+resolution = "10cm"
+notes = "Offizielles Schweizer Orthofoto. Kostenlos seit 2021. Beste Auflösung."
+
+# Deutschland hat kein einheitliches Bundesorthofoto –
+# jedes Bundesland hat seinen eigenen WMS-Dienst.
+# Deshalb: pro Bundesland oder PLZ definieren (siehe unten).
+
+# ─────────────────────────────────────────────
+# PLZ-SPEZIFISCH (überschreibt Land und Default)
+# ─────────────────────────────────────────────
+
+[plz.75210]
+url = "https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C?"
+type = "wms"
+layer = "IMAGES_DOP_20_RGB"
+name = "LGL Baden-Württemberg DOP 20cm"
+resolution = "20cm"
+notes = "Open Data. Jährliche Aktualisierung (~50% der Landesfläche/Jahr)."
+
+# ─────────────────────────────────────────────
+# WEITERE BEISPIELE (auskommentiert, vom Agent oder manuell befüllen)
+# ─────────────────────────────────────────────
+
+# Bayern
+# [plz.80331]
+# url = "https://geoservices.bayern.de/wms/v2/ogc_dop80_oa?"
+# type = "wms"
+# layer = "by_dop80c"
+# name = "LDBV Bayern DOP 80cm"
+# resolution = "80cm"
+# notes = "Open Data."
+
+# NRW
+# [plz.50667]
+# url = "https://www.wms.nrw.de/geobasis/wms_nw_dop?"
+# type = "wms"
+# layer = "nw_dop_rgb"
+# name = "Geobasis NRW DOP"
+# resolution = "10cm"
+# notes = "Open Data. Sehr hochauflösend."
+
+# Berlin
+# [plz.10115]
+# url = "https://fbinter.stadt-berlin.de/fb/wms/senStadt/k_luftbild2024?"
+# type = "wms"
+# layer = "0"
+# name = "Berlin Luftbilder"
+# resolution = "20cm"
+# notes = "Open Data."
