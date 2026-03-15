@@ -418,24 +418,15 @@ def build_prompt(config):
     do_overlay = imagery_cfg.get("overlay", True)
     do_double = imagery_cfg.get("double", True)
     scale = radius * 2
-    img_size = imagery_cfg.get("image_size", 768)
-    px_per_m = img_size / scale  # z.B. 768px / 120m = 6.4 px/m
-
-    scale_hint = (
-        f"MASSSTAB: Jede Bildhälfte zeigt {scale}x{scale} Meter bei {img_size}x{img_size} Pixeln. "
-        f"1 Pixel = {1/px_per_m:.2f} Meter. Ein typisches Einfamilienhaus-Dach ist ca. 10x12 Meter (~100-150 m²), "
-        f"das entspricht ca. {10*px_per_m:.0f}x{12*px_per_m:.0f} Pixel im Bild. "
-        f"Nutze diesen Maßstab für alle Flächenschätzungen."
-    )
 
     user_prompt = "Analysiere das Satellitenbild und beantworte folgende Fragen:\n\n"
 
     if do_overlay and do_double:
-        user_prompt += f"Das Bild besteht aus zwei Hälften. Links: Satellitenbild mit dem Zielgebäude rot umrandet und beschriftet. Rechts: dasselbe Gebiet ohne Markierung. Analysiere NUR das markierte Gebäude.\n{scale_hint}\n\n"
+        user_prompt += f"Das Bild besteht aus zwei Hälften. Links: Satellitenbild mit dem Zielgebäude rot umrandet und beschriftet. Rechts: dasselbe Gebiet ohne Markierung. Analysiere NUR das markierte Gebäude. Bildausschnitt pro Hälfte: ca. {scale}x{scale} Meter.\n\n"
     elif do_overlay:
-        user_prompt += f"Das Zielgebäude ist rot umrandet und beschriftet. Analysiere NUR dieses Gebäude.\n{scale_hint}\n\n"
+        user_prompt += f"Das Zielgebäude ist rot umrandet und beschriftet. Analysiere NUR dieses Gebäude. Bildausschnitt: ca. {scale}x{scale} Meter.\n\n"
     else:
-        user_prompt += f"Das Zielgebäude befindet sich in der Bildmitte.\n{scale_hint}\n\n"
+        user_prompt += f"Das Zielgebäude befindet sich in der Bildmitte. Bildausschnitt: ca. {scale}x{scale} Meter.\n\n"
 
     user_prompt += "\n".join(lines)
     user_prompt += "\n\nAntworte als JSON-Objekt mit genau diesen Keys:\n{\n"
@@ -1556,7 +1547,6 @@ def run_vision_pipeline(engine, args, config):
     query_sql = f"""SELECT address_id, plz, country, street, housenumber, city, lat, lon, geometry{extra_cols}
             FROM pv_dach
             WHERE {status_clause} AND {filter_clause}
-            ORDER BY street, housenumber+0, housenumber
             {limit_clause}"""
 
     if VERBOSE:

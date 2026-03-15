@@ -1,7 +1,7 @@
 # PV_D-A-CH.toml – Konfiguration für PV D-A-CH Vision-Pipeline
 
 # limit = 0  # hebt das Limit auf (alle Datensätze)
-limit = 0
+limit = 5
 
 plz_sleep = 0  # Pause in Sekunden zwischen PLZ-Schleifen (0 = keine Pause)
 
@@ -24,7 +24,7 @@ double = true        # Zwei Bilder nebeneinander (overlay links, clean rechts). 
 savepic = true       # Bild als Datenblatt speichern (Sat oben, weiße Fläche unten mit allen Daten)
 
 [vision]
-model = "anthropic/claude-sonnet-4-6"
+model = "anthropic/claude-haiku-4-5"
 fallback_models = []
 max_retries = 3
 request_timeout = 30
