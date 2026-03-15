@@ -1,0 +1,1587 @@
+#!/usr/bin/env python3
+"""PV D-A-CH – Photovoltaik-Potenzialanalyse für Deutschland, Österreich, Schweiz."""
+
+import os
+import sys
+from pathlib import Path
+
+# ─── Auto-Activate venv ─────────────────────────────────────────────
+VENV = Path(__file__).resolve().parent / "venv"
+if VENV.exists() and not sys.prefix.startswith(str(VENV)):
+    venv_python = VENV / "bin" / "python3"
+    if venv_python.exists():
+        os.execv(str(venv_python), [str(venv_python)] + sys.argv)
+
+import argparse
+import base64
+import csv
+import io
+import json
+import math
+import shutil
+import subprocess
+import time
+from datetime import datetime, timezone
+
+import requests
+from dotenv import dotenv_values
+from PIL import Image
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Float,
+    Integer,
+    LargeBinary,
+    MetaData,
+    String,
+    Table,
+    UniqueConstraint,
+    create_engine,
+    text,
+)
+from sqlalchemy.dialects.mysql import DECIMAL
+
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
+
+import litellm
+
+
+ENV_FILE = ".PV_D-A-CHenv"
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+CONFIG_FILE = "PV_D-A-CH.toml"
+MAP_SOURCES_FILE = "map_sources.toml"
+
+VERBOSE = False
+
+
+# ─── Aufgabe 5: CLI Filter-Hilfsfunktionen ───────────────────────────
+
+
+def parse_plz_filter(plz_str):
+    """Parst PLZ-Filter: '20095, 200*, 20000-20999' -> SQL WHERE clause parts.
+    Returns (clause_str, params_dict)."""
+    parts = [p.strip() for p in plz_str.split(",")]
+    clauses = []
+    params = {}
+
+    for i, part in enumerate(parts):
+        if "-" in part and not part.startswith("-"):
+            # Range: 75000-75999
+            lo, hi = part.split("-", 1)
+            params[f"plz_lo_{i}"] = lo.strip()
+            params[f"plz_hi_{i}"] = hi.strip()
+            clauses.append(f"plz BETWEEN :plz_lo_{i} AND :plz_hi_{i}")
+        elif "*" in part:
+            # Wildcard: 750* -> LIKE '750%'
+            params[f"plz_like_{i}"] = part.replace("*", "%")
+            clauses.append(f"plz LIKE :plz_like_{i}")
+        else:
+            # Einzeln: 75210
+            params[f"plz_exact_{i}"] = part
+            clauses.append(f"plz = :plz_exact_{i}")
+
+    clause = " OR ".join(clauses)
+    if len(clauses) > 1:
+        clause = f"({clause})"
+    return clause, params
+
+
+def parse_street_filter(street_str):
+    """Parst Street-Filter: 'berg*, hauptstraße' -> SQL WHERE clause parts."""
+    parts = [p.strip() for p in street_str.split(",")]
+    clauses = []
+    params = {}
+
+    for i, part in enumerate(parts):
+        params[f"street_{i}"] = part.replace("*", "%").lower()
+        clauses.append(f"LOWER(street) LIKE :street_{i}")
+
+    clause = " OR ".join(clauses)
+    if len(clauses) > 1:
+        clause = f"({clause})"
+    return clause, params
+
+
+def parse_housenumbers_filter(hn_str):
+    """Parst Housenumber-Filter: '1-3, 6' -> SQL WHERE clause parts.
+    Ranges und Einzeln, Suffixe (a,b,c) immer inkludiert via LIKE."""
+    parts = [p.strip() for p in hn_str.split(",")]
+    clauses = []
+    params = {}
+    idx = 0
+
+    for part in parts:
+        if "-" in part:
+            lo, hi = part.split("-", 1)
+            lo, hi = int(lo.strip()), int(hi.strip())
+            for num in range(lo, hi + 1):
+                params[f"hn_{idx}"] = f"^{num}([^0-9]|$)"
+                clauses.append(f"housenumber REGEXP :hn_{idx}")
+                idx += 1
+        else:
+            params[f"hn_{idx}"] = f"^{part.strip()}([^0-9]|$)"
+            clauses.append(f"housenumber REGEXP :hn_{idx}")
+            idx += 1
+
+    clause = " OR ".join(clauses)
+    if len(clauses) > 1:
+        clause = f"({clause})"
+    return clause, params
+
+
+def build_filter_clause(args):
+    """Baut kombinierte WHERE-Clause aus allen Filtern. Returns (clause_str, params_dict)."""
+    clauses = []
+    params = {}
+
+    if args.plz:
+        plz_clause, plz_params = parse_plz_filter(args.plz)
+        clauses.append(plz_clause)
+        params.update(plz_params)
+
+    if args.country:
+        clauses.append("country = :country")
+        params["country"] = args.country
+
+    if args.street:
+        street_clause, street_params = parse_street_filter(args.street)
+        clauses.append(street_clause)
+        params.update(street_params)
+
+    if args.housenumbers:
+        hn_clause, hn_params = parse_housenumbers_filter(args.housenumbers)
+        clauses.append(hn_clause)
+        params.update(hn_params)
+
+    if clauses:
+        clause = " AND ".join(clauses)
+    else:
+        clause = "1=1"
+
+    if VERBOSE:
+        print(f"  [VERBOSE] Filter-Clause: {clause}")
+        if params:
+            print(f"  [VERBOSE] Filter-Params: {params}")
+
+    return clause, params
+
+
+# ─── PLZ-Expansion ───────────────────────────────────────────────────
+
+PLZ_LENGTH = {"DE": 5, "AT": 4, "CH": 4}
+
+
+def expand_plz_wildcard(pattern, country):
+    """Expandiert PLZ-Wildcard: '752*' → ['75200', '75201', ..., '75299'] je nach Landeslänge."""
+    total_len = PLZ_LENGTH.get(country, 5)
+    prefix = pattern.replace("*", "")
+    missing = total_len - len(prefix)
+
+    if missing <= 0:
+        return [prefix[:total_len]]
+
+    plzs = []
+    for i in range(10 ** missing):
+        plzs.append(prefix + str(i).zfill(missing))
+
+    if VERBOSE:
+        print(f"  [VERBOSE] Wildcard '{pattern}' ({country}, {total_len}-stellig) → {len(plzs)} PLZs ({plzs[0]}–{plzs[-1]})")
+    return plzs
+
+
+# ─── CLI ──────────────────────────────────────────────────────────────
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="PV D-A-CH – OSM-Adressimport & PV-Analyse")
+    parser.add_argument("--plz", type=str, help="PLZ-Filter: '20095', '200*', '20000-20999' (komma-getrennt)")
+    parser.add_argument("--country", type=str, choices=["AT", "DE", "CH"], help="Land (AT, DE, CH)")
+    parser.add_argument("--street", type=str, help="Straßen-Filter: 'berg*, hauptstraße' (komma-getrennt, Wildcard *)")
+    parser.add_argument("--housenumbers", type=str, help="Hausnummer-Filter: '1-3, 6' (Ranges + Einzeln)")
+    parser.add_argument("--osm-only", action="store_true", help="Nur OSM-Import durchführen")
+    parser.add_argument("--stats-only", action="store_true", help="Nur Statistik anzeigen")
+    parser.add_argument("--export", action="store_true", help="CSV-Export")
+    parser.add_argument("--yard", action="store_true", help="Satellitenbilder als BLOB speichern")
+    parser.add_argument("--source", type=str, choices=["qgis", "direct"], default=None, help="Bildquelle: qgis oder direct (Default: auto)")
+    parser.add_argument("--limit", type=int, default=None, help="Anzahl Datensätze pro Durchlauf (Default: aus Config, 0 = alle)")
+    parser.add_argument("--fill", action="store_true", help="Vision auch für bereits verarbeitete Adressen mit fehlenden Feldern ausführen")
+    parser.add_argument("--rescan", action="store_true", help="Vision für alle Adressen erneut ausführen (überschreibt bestehende Ergebnisse)")
+    parser.add_argument("--picsonly", action="store_true", help="Nur Bilder generieren (kein Vision-Call, kein Datenblatt-Text)")
+    parser.add_argument("--noosm", action="store_true", help="OSM-Import überspringen, nur vorhandene DB-Daten nutzen")
+    parser.add_argument("--verbose", action="store_true", help="Mehr Details ausgeben (SQL-Queries, Filter, Config)")
+    return parser.parse_args()
+
+
+# ─── DB / Config ──────────────────────────────────────────────────────
+
+
+def load_env():
+    env = dotenv_values(ENV_FILE)
+    required = ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME")
+    missing = [k for k in required if not env.get(k)]
+    if missing:
+        print(f"✘ Fehlende Env-Variablen: {', '.join(missing)}")
+        sys.exit(1)
+
+    host_raw = env["DB_HOST"]
+    if ":" in host_raw:
+        host, port = host_raw.rsplit(":", 1)
+        port = int(port)
+    else:
+        host, port = host_raw, 3306
+
+    return {
+        "host": host,
+        "port": port,
+        "user": env["DB_USER"],
+        "password": env["DB_PASSWORD"],
+        "database": env["DB_NAME"],
+    }
+
+
+def get_engine(db_cfg):
+    url = f"mysql+pymysql://{db_cfg['user']}:{db_cfg['password']}@{db_cfg['host']}:{db_cfg['port']}/{db_cfg['database']}?charset=utf8mb4"
+    return create_engine(url, pool_pre_ping=True)
+
+
+def build_table(metadata):
+    return Table(
+        "pv_dach",
+        metadata,
+        Column("id", Integer, primary_key=True, autoincrement=True),
+        Column("country", String(2), nullable=True),
+        Column("plz", String(10), nullable=False),
+        Column("address_id", String(64), nullable=False),
+        Column("street", String(255)),
+        Column("housenumber", String(50)),
+        Column("city", String(100)),
+        Column("lat", DECIMAL(10, 7)),
+        Column("lon", DECIMAL(10, 7)),
+        Column("osm_timestamp", DateTime),
+        Column("vision_timestamp", DateTime, nullable=True),
+        Column("status", String(20), server_default="offen"),
+        Column("sat_image_blob", LargeBinary().with_variant(LargeBinary(length=2**24 - 1), "mysql"), nullable=True),
+        UniqueConstraint("country", "plz", "address_id", name="uq_address_country"),
+    )
+
+
+def db_healthcheck(engine):
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        print("✔️  DB-Verbindung OK")
+    except Exception as e:
+        print(f"✘  DB-Verbindung fehlgeschlagen: {e}")
+        sys.exit(1)
+
+
+def ensure_schema(engine, metadata):
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        cols = [r[0] for r in conn.execute(text("SHOW COLUMNS FROM pv_dach")).fetchall()]
+        if "country" not in cols:
+            conn.execute(text("ALTER TABLE pv_dach ADD COLUMN country VARCHAR(2) NULL AFTER id"))
+            print("Migration: Spalte 'country' hinzugefügt")
+        indexes = [r[2] for r in conn.execute(text("SHOW INDEX FROM pv_dach")).fetchall()]
+        if "uq_address" in indexes:
+            conn.execute(text("DROP INDEX uq_address ON pv_dach"))
+            print("Migration: Alter Index 'uq_address' entfernt")
+        if "uq_address_country" not in indexes:
+            conn.execute(text(
+                "CREATE UNIQUE INDEX uq_address_country ON pv_dach (country, plz, address_id)"
+            ))
+            print("Migration: Neuer Index 'uq_address_country' erstellt")
+
+
+# ─── OSM Extra-Tags (Config-gesteuert) ────────────────────────────────
+
+
+def parse_osm_extra_tags(config):
+    """Liest [osm].extra_tags aus Config. Returns Liste von (osm_tag, db_column) Tupeln."""
+    raw = config.get("osm", {}).get("extra_tags", "")
+    if not raw:
+        return []
+    tags = [t.strip() for t in raw.split(",") if t.strip()]
+    return [(tag, tag.replace(":", "_")) for tag in tags]
+
+
+def ensure_osm_columns(engine, config):
+    """Legt fehlende DB-Spalten für OSM extra_tags an."""
+    extra = parse_osm_extra_tags(config)
+    if not extra:
+        if VERBOSE:
+            print("  [VERBOSE] Keine OSM extra_tags konfiguriert")
+        return
+    with engine.begin() as conn:
+        existing = {r[0] for r in conn.execute(text("SHOW COLUMNS FROM pv_dach")).fetchall()}
+        if VERBOSE:
+            print(f"  [VERBOSE] DB-Spalten vorhanden: {len(existing)}")
+        for _osm_tag, col in extra:
+            if col not in existing:
+                conn.execute(text(f"ALTER TABLE pv_dach ADD COLUMN {col} VARCHAR(255) NULL"))
+                print(f"Migration: OSM-Spalte '{col}' hinzugefügt")
+            elif VERBOSE:
+                print(f"  [VERBOSE] OSM-Spalte '{col}' existiert bereits")
+
+
+# ─── Auto-Migration Vision (Config -> DB-Spalten) ────────────────────
+
+
+TYPE_MAP = {
+    "float": "FLOAT",
+    "int": "INT",
+    "bool": "TINYINT(1)",
+    "string": "VARCHAR(255)",
+}
+
+
+def ensure_vision_columns(engine, config):
+    """Liest Config-Keys und legt fehlende DB-Spalten an. Nur ADD, nie DROP/MODIFY."""
+    questions = config["vision"]["questions"]
+
+    with engine.begin() as conn:
+        existing_cols = {r[0] for r in conn.execute(text("SHOW COLUMNS FROM pv_dach")).fetchall()}
+
+        for key, spec in questions.items():
+            col_type = TYPE_MAP.get(spec["type"], "VARCHAR(255)")
+            if key not in existing_cols:
+                conn.execute(text(f"ALTER TABLE pv_dach ADD COLUMN {key} {col_type} NULL"))
+                print(f"Migration: Spalte '{key}' ({col_type}) hinzugefügt")
+            elif VERBOSE:
+                print(f"  [VERBOSE] Vision-Spalte '{key}' ({col_type}) existiert bereits")
+
+            cert_key = f"{key}_certainty"
+            if cert_key not in existing_cols:
+                conn.execute(text(f"ALTER TABLE pv_dach ADD COLUMN {cert_key} FLOAT NULL"))
+                print(f"Migration: Spalte '{cert_key}' (FLOAT) hinzugefügt")
+            elif VERBOSE:
+                print(f"  [VERBOSE] Certainty-Spalte '{cert_key}' existiert bereits")
+
+        if "potential_kwp" not in existing_cols:
+            conn.execute(text("ALTER TABLE pv_dach ADD COLUMN potential_kwp FLOAT NULL"))
+            print("Migration: Spalte 'potential_kwp' (FLOAT) hinzugefügt")
+        elif VERBOSE:
+            print("  [VERBOSE] Spalte 'potential_kwp' existiert bereits")
+
+
+# ─── Aufgabe 1: Config-gesteuerter Prompt ────────────────────────────
+
+
+def build_prompt(config):
+    """Baut System- und User-Prompt dynamisch aus [vision.questions] Config."""
+    vision_cfg = config["vision"]
+    questions = vision_cfg["questions"]
+    system_instruction = vision_cfg.get("system_instruction", "")
+    include_certainty = vision_cfg.get("include_certainty", False)
+
+    lines = []
+    json_keys = []
+
+    for key, spec in questions.items():
+        lines.append(f"- {key} ({spec['type']}): {spec['question']}")
+        json_keys.append(f'  "{key}": <{spec["type"]}>')
+        if include_certainty:
+            json_keys.append(f'  "{key}_certainty": <float 0.0-1.0>')
+
+    if include_certainty:
+        lines.append("")
+        lines.append("Für JEDEN Key musst du zusätzlich einen <key>_certainty Wert (float 0.0-1.0) angeben, der deine Sicherheit bei der Einschätzung widerspiegelt.")
+
+    imagery_cfg = config.get("imagery", {})
+    radius = imagery_cfg.get("bbox_radius_m", 60)
+    do_overlay = imagery_cfg.get("overlay", True)
+    do_double = imagery_cfg.get("double", True)
+    scale = radius * 2
+
+    user_prompt = "Analysiere das Satellitenbild und beantworte folgende Fragen:\n\n"
+
+    if do_overlay and do_double:
+        user_prompt += f"Das Bild besteht aus zwei Hälften. Links: Satellitenbild mit dem Zielgebäude rot umrandet und beschriftet. Rechts: dasselbe Gebiet ohne Markierung. Analysiere NUR das markierte Gebäude. Bildausschnitt pro Hälfte: ca. {scale}x{scale} Meter.\n\n"
+    elif do_overlay:
+        user_prompt += f"Das Zielgebäude ist rot umrandet und beschriftet. Analysiere NUR dieses Gebäude. Bildausschnitt: ca. {scale}x{scale} Meter.\n\n"
+    else:
+        user_prompt += f"Das Zielgebäude befindet sich in der Bildmitte. Bildausschnitt: ca. {scale}x{scale} Meter.\n\n"
+
+    user_prompt += "\n".join(lines)
+    user_prompt += "\n\nAntworte als JSON-Objekt mit genau diesen Keys:\n{\n"
+    user_prompt += ",\n".join(json_keys)
+    user_prompt += "\n}"
+
+    return system_instruction.strip(), user_prompt
+
+
+# ─── Aufgabe 3: Vision-Analyse mit Config-Keys ───────────────────────
+
+
+def analyze_image_vision(image, config, osm_context=None):
+    """Sendet Bild an LiteLLM Vision-Modell. Gibt geparsten JSON-Dict zurück oder None."""
+    vision_cfg = config["vision"]
+    system_prompt, user_prompt = build_prompt(config)
+
+    if osm_context and config.get("osm", {}).get("include_in_vision", False):
+        ctx_lines = [f"  {k}: {v}" for k, v in osm_context.items() if v]
+        if ctx_lines:
+            user_prompt += "\n\nBekannte OSM-Daten zu diesem Gebäude:\n" + "\n".join(ctx_lines)
+
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG")
+    img_b64 = base64.b64encode(buffer.getvalue()).decode()
+
+    models = [vision_cfg["model"]] + vision_cfg.get("fallback_models", [])
+    messages = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+    messages.append({
+        "role": "user",
+        "content": [
+            {"type": "text", "text": user_prompt},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
+        ],
+    })
+
+    if VERBOSE:
+        print(f"  [VERBOSE] Vision-Modellkette: {models}")
+        print(f"  [VERBOSE] Prompt-Länge: {len(user_prompt)} Zeichen")
+        print(f"  [VERBOSE] Bild-Größe: {len(img_b64)} bytes (base64)")
+
+    for model in models:
+        for attempt in range(vision_cfg.get("max_retries", 3)):
+            try:
+                if VERBOSE:
+                    print(f"  [VERBOSE] → {model} (Versuch {attempt+1}/{vision_cfg.get('max_retries', 3)})")
+                response = litellm.completion(
+                    model=model,
+                    messages=messages,
+                    timeout=vision_cfg["request_timeout"],
+                )
+                content = response.choices[0].message.content
+                content = content.strip()
+                if content.startswith("```"):
+                    content = content.split("\n", 1)[1] if "\n" in content else content[3:]
+                    if content.endswith("```"):
+                        content = content[:-3]
+                    content = content.strip()
+                result = json.loads(content)
+
+                # Berechnetes Feld: potential_kwp
+                module_count = result.get("potential_module_count")
+                if module_count is not None:
+                    result["potential_kwp"] = round(module_count * 430 / 1000, 2)
+
+                return result
+            except json.JSONDecodeError as e:
+                print(f"  ⚠ {model} JSON-Parse-Fehler (Versuch {attempt+1}): {e}")
+                continue
+            except Exception as e:
+                print(f"  ⚠ {model} fehlgeschlagen (Versuch {attempt+1}): {e}")
+                continue
+        print(f"  ✘ {model} nach {vision_cfg.get('max_retries', 3)} Versuchen aufgegeben")
+
+    return None
+
+
+# ─── Aufgabe 4: DB-Writeback mit Config-Keys ─────────────────────────
+
+
+def write_vision_result(engine, address_id, plz, country, result, config, store_blob=False, image=None):
+    """Schreibt Vision-Ergebnis dynamisch aus Config-Keys in pv_dach-Tabelle."""
+    vision_cfg = config["vision"]
+    questions = vision_cfg["questions"]
+    include_certainty = vision_cfg.get("include_certainty", False)
+
+    set_parts = []
+    params = {}
+
+    for key in questions:
+        if key in result:
+            set_parts.append(f"{key} = :{key}")
+            params[key] = result[key]
+        if include_certainty:
+            cert_key = f"{key}_certainty"
+            if cert_key in result:
+                set_parts.append(f"{cert_key} = :{cert_key}")
+                params[cert_key] = result[cert_key]
+
+    # potential_kwp (berechnetes Feld)
+    if "potential_kwp" in result:
+        set_parts.append("potential_kwp = :potential_kwp")
+        params["potential_kwp"] = result["potential_kwp"]
+
+    set_parts.append("vision_timestamp = NOW()")
+    set_parts.append("status = 'fertig'")
+
+    # Blob speichern wenn gewünscht
+    if store_blob and image is not None:
+        buf = io.BytesIO()
+        image.save(buf, format="JPEG")
+        set_parts.append("sat_image_blob = :blob")
+        params["blob"] = buf.getvalue()
+
+    set_clause = ", ".join(set_parts)
+    params["aid"] = address_id
+    params["plz"] = plz
+    params["country"] = country
+
+    with engine.begin() as conn:
+        conn.execute(text(f"""
+            UPDATE pv_dach SET {set_clause}
+            WHERE address_id = :aid AND plz = :plz AND country = :country
+        """), params)
+
+
+# ─── Stats / OSM / Export / Map Sources / Image Fetch ─────────────────
+
+
+def show_stats(engine, args=None):
+    """Statistik anzeigen, optional mit Filtern."""
+    where = "1=1"
+    params = {}
+    if args and (args.plz or args.country or args.street or args.housenumbers):
+        where, params = build_filter_clause(args)
+
+    with engine.connect() as conn:
+        total = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where}"), params).scalar()
+        done = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where} AND status='fertig'"), params).scalar()
+        offen = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where} AND status='offen'"), params).scalar()
+    print(f"Gesamt-Adressen: {total}")
+    print(f"Fertig:          {done}")
+    print(f"Offen:           {offen}")
+
+
+def load_config():
+    """Lädt PV_D-A-CH.toml Konfiguration."""
+    with open(CONFIG_FILE, "rb") as f:
+        return tomllib.load(f)
+
+
+_map_sources_cache = None
+
+
+def load_map_sources():
+    """Lädt map_sources.toml (gecached)."""
+    global _map_sources_cache
+    if _map_sources_cache is None:
+        with open(MAP_SOURCES_FILE, "rb") as f:
+            _map_sources_cache = tomllib.load(f)
+    return _map_sources_cache
+
+
+def get_map_source(plz, country):
+    """Wählt Kartenquelle: plz exakt → plz Wildcard (längster Match) → land → default."""
+    sources = load_map_sources()
+
+    plz_sources = sources.get("plz", {})
+    # Exakter Match
+    if plz in plz_sources:
+        src = plz_sources[plz]
+        result = {"url": src["url"], "type": src["type"], "layer": src.get("layer"), "name": src.get("name", plz)}
+        if VERBOSE:
+            print(f"  [VERBOSE] Map-Source PLZ={plz}: exakter Match → {result['name']}")
+        return result
+
+    # Wildcard-Match: "75*" matcht "75210". Längster Prefix gewinnt.
+    best_match = None
+    best_len = 0
+    best_key = None
+    for key, src in plz_sources.items():
+        if "*" in key:
+            prefix = key.replace("*", "")
+            if plz.startswith(prefix) and len(prefix) > best_len:
+                best_match = src
+                best_len = len(prefix)
+                best_key = key
+    if best_match:
+        result = {"url": best_match["url"], "type": best_match["type"], "layer": best_match.get("layer"), "name": best_match.get("name", plz)}
+        if VERBOSE:
+            print(f"  [VERBOSE] Map-Source PLZ={plz}: Wildcard '{best_key}' → {result['name']}")
+        return result
+
+    land_sources = sources.get("land", {})
+    if country in land_sources:
+        src = land_sources[country]
+        result = {"url": src["url"], "type": src["type"], "layer": src.get("layer"), "name": src.get("name", country)}
+        if VERBOSE:
+            print(f"  [VERBOSE] Map-Source PLZ={plz}: Land '{country}' → {result['name']}")
+        return result
+
+    src = sources["default"]
+    result = {"url": src["url"], "type": src["type"], "layer": src.get("layer"), "name": src.get("name", "default")}
+    if VERBOSE:
+        print(f"  [VERBOSE] Map-Source PLZ={plz}: Default → {result['name']}")
+    return result
+
+
+def fetch_osm(plz, country):
+    query = f"""[out:json][timeout:60];
+area["ISO3166-1"="{country}"]->.country;
+area["postal_code"="{plz}"](area.country)->.searchArea;
+(
+  node["addr:street"]["addr:housenumber"](area.searchArea);
+  way["addr:street"]["addr:housenumber"](area.searchArea);
+);
+out geom;"""
+
+    print(f"Overpass-Abfrage für PLZ {plz} ({country}) …")
+    if VERBOSE:
+        print(f"  [VERBOSE] Overpass-URL: {OVERPASS_URL}")
+        print(f"  [VERBOSE] Query:\n{query}")
+    try:
+        resp = requests.post(OVERPASS_URL, data={"data": query}, timeout=90)
+        resp.raise_for_status()
+        if VERBOSE:
+            print(f"  [VERBOSE] HTTP {resp.status_code}, {len(resp.content)} bytes")
+    except requests.RequestException as e:
+        print(f"✘ Overpass-Fehler: {e}")
+        sys.exit(1)
+
+    data = resp.json()
+    elements = data.get("elements", [])
+    if not elements:
+        print(f"Keine Adressen für PLZ {plz} gefunden – übersprungen.")
+        return []
+
+    print(f"{len(elements)} Elemente von Overpass erhalten.")
+    if VERBOSE:
+        nodes = sum(1 for e in elements if e["type"] == "node")
+        ways = sum(1 for e in elements if e["type"] == "way")
+        print(f"  [VERBOSE] Davon: {nodes} Nodes, {ways} Ways")
+    return elements
+
+
+def geom_to_wkt(el):
+    """Extrahiert Polygon-WKT aus Overpass-Way-Geometry. Nodes geben None."""
+    if el["type"] != "way":
+        return None
+    geom = el.get("geometry", [])
+    if not geom:
+        return None
+    coords = " ".join(f"{p['lon']} {p['lat']}" for p in geom)
+    return f"POLYGON(({coords}))"
+
+
+def import_osm(engine, plz, country, elements, config):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    extra_tags = parse_osm_extra_tags(config)
+    neu, aktualisiert = 0, 0
+
+    with engine.begin() as conn:
+        # Geometry-Spalte sicherstellen
+        existing_cols = {r[0] for r in conn.execute(text("SHOW COLUMNS FROM pv_dach")).fetchall()}
+        if "geometry" not in existing_cols:
+            conn.execute(text("ALTER TABLE pv_dach ADD COLUMN geometry TEXT NULL"))
+            print("Migration: Spalte 'geometry' (TEXT) hinzugefügt")
+
+        for el in elements:
+            tags = el.get("tags", {})
+            if el["type"] == "way":
+                # out geom liefert bounds statt center – Centroid berechnen
+                geom = el.get("geometry", [])
+                if geom:
+                    lat = sum(p["lat"] for p in geom) / len(geom)
+                    lon = sum(p["lon"] for p in geom) / len(geom)
+                else:
+                    lat = el.get("center", {}).get("lat")
+                    lon = el.get("center", {}).get("lon")
+            else:
+                lat = el.get("lat")
+                lon = el.get("lon")
+
+            address_id = f"{el['type']}/{el['id']}"
+            street = tags.get("addr:street", "")[:255]
+            housenumber = tags.get("addr:housenumber", "")[:50]
+            city = tags.get("addr:city", "")[:100]
+
+            wkt = geom_to_wkt(el)
+
+            if VERBOSE:
+                extra_info = " ".join(f"{t}={tags.get(t, '-')}" for t, _ in extra_tags)
+                geom_info = f"polygon={len(el.get('geometry', []))} pts" if wkt else "point"
+                print(f"  [VERBOSE] {address_id}: {street} {housenumber}, {city} | lat={lat} lon={lon} | {geom_info} | {extra_info}")
+
+            # Extra-Tags aus Config
+            extra_values = {}
+            for osm_tag, col in extra_tags:
+                extra_values[col] = tags.get(osm_tag, "")[:255]
+
+            extra_set = "".join(f", {col}=:{col}" for _, col in extra_tags)
+            params_base = {
+                "street": street,
+                "hn": housenumber,
+                "city": city,
+                "lat": lat,
+                "lon": lon,
+                "geom": wkt,
+                "ts": now,
+                "country": country,
+                "plz": plz,
+                "aid": address_id,
+            }
+            params_base.update(extra_values)
+
+            existing = conn.execute(
+                text("SELECT id FROM pv_dach WHERE country = :country AND plz = :plz AND address_id = :aid"),
+                {"country": country, "plz": plz, "aid": address_id},
+            ).fetchone()
+
+            if existing:
+                conn.execute(
+                    text(
+                        "UPDATE pv_dach SET street=:street, housenumber=:hn, city=:city"
+                        f"{extra_set}, lat=:lat, lon=:lon, geometry=:geom, osm_timestamp=:ts "
+                        "WHERE country=:country AND plz=:plz AND address_id=:aid"
+                    ),
+                    params_base,
+                )
+                aktualisiert += 1
+            else:
+                extra_cols = "".join(f", {col}" for _, col in extra_tags)
+                extra_vals = "".join(f", :{col}" for _, col in extra_tags)
+                conn.execute(
+                    text(
+                        f"INSERT INTO pv_dach (country, plz, address_id, street, housenumber, city"
+                        f"{extra_cols}, lat, lon, geometry, osm_timestamp, status) "
+                        f"VALUES (:country, :plz, :aid, :street, :hn, :city"
+                        f"{extra_vals}, :lat, :lon, :geom, :ts, 'offen')"
+                    ),
+                    {
+                        "country": country,
+                        "plz": plz,
+                        "aid": address_id,
+                        "street": street,
+                        "hn": housenumber,
+                        "city": city,
+                        **extra_values,
+                        "lat": lat,
+                        "lon": lon,
+                        "geom": wkt,
+                        "ts": now,
+                    },
+                )
+                neu += 1
+
+    gesamt = neu + aktualisiert
+    print(f"{gesamt} Adressen importiert, {neu} neu, {aktualisiert} aktualisiert")
+
+
+def export_csv(engine, args=None, plz=None, country=None):
+    where = "1=1"
+    params = {}
+    if args and (args.plz or args.country or args.street or args.housenumbers):
+        where, params = build_filter_clause(args)
+    else:
+        if country:
+            where = "country = :country"
+            params["country"] = country
+        if plz:
+            where += " AND plz = :plz" if where != "1=1" else "plz = :plz"
+            params["plz"] = plz
+
+    with engine.connect() as conn:
+        result = conn.execute(text(f"SELECT * FROM pv_dach WHERE {where}"), params)
+        rows = result.fetchall()
+        columns = list(result.keys())
+
+    config = load_config()
+    exclude = set(config.get("export", {}).get("exclude_columns", ["id", "sat_image_blob"]))
+    col_indices = [i for i, c in enumerate(columns) if c not in exclude]
+    out_columns = [columns[i] for i in col_indices]
+
+    if VERBOSE:
+        print(f"  [VERBOSE] {len(rows)} Zeilen, {len(columns)} Spalten gesamt, {len(exclude)} ausgeschlossen: {exclude}")
+        print(f"  [VERBOSE] Export-Spalten: {out_columns}")
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"export_{timestamp}.csv"
+
+    with open(filename, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(out_columns)
+        for row in rows:
+            writer.writerow([row[i] for i in col_indices])
+
+    print(f"{len(rows)} Zeilen exportiert → {filename}")
+
+
+# ─── Image Fetching ──────────────────────────────────────────────────
+
+
+def detect_source():
+    """Auto-Detection: qgis verfügbar und funktionsfähig? Sonst direct."""
+    if shutil.which("qgis_process"):
+        if VERBOSE:
+            print("  [VERBOSE] Auto-Detection: qgis_process gefunden → qgis")
+        return "qgis"
+    for runtime in ["podman", "docker"]:
+        try:
+            result = subprocess.run(
+                [runtime, "ps", "--format", "{{.Names}}"],
+                capture_output=True, text=True, timeout=5,
+            )
+            if "qgis" in result.stdout.lower():
+                if VERBOSE:
+                    print(f"  [VERBOSE] Auto-Detection: QGIS-Container via {runtime} gefunden")
+                # Schneller Funktionstest: kann der Container Python starten?
+                test = subprocess.run(
+                    [runtime, "exec", "qgis", "python3", "-c", "print('ok')"],
+                    capture_output=True, text=True, timeout=10,
+                )
+                if test.returncode == 0 and "ok" in test.stdout:
+                    if VERBOSE:
+                        print(f"  [VERBOSE] Auto-Detection: QGIS-Container antwortet → qgis")
+                    return "qgis"
+                elif VERBOSE:
+                    print(f"  [VERBOSE] Auto-Detection: QGIS-Container antwortet nicht → direct")
+            elif VERBOSE:
+                print(f"  [VERBOSE] Auto-Detection: {runtime} vorhanden, kein QGIS-Container")
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            if VERBOSE:
+                print(f"  [VERBOSE] Auto-Detection: {runtime} nicht gefunden")
+            continue
+    if VERBOSE:
+        print("  [VERBOSE] Auto-Detection: kein QGIS → direct")
+    return "direct"
+
+
+def latlon_to_tile(lat, lon, zoom):
+    """Konvertiert lat/lon zu Tile-Koordinaten."""
+    n = 2 ** zoom
+    x = int((lon + 180.0) / 360.0 * n)
+    y = int((1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n)
+    return x, y
+
+
+def wkt_to_pixel_coords(wkt, lat_center, lon_center, radius_m, img_size):
+    """Konvertiert WKT-Polygon-Koordinaten zu Pixel-Koordinaten im Bild."""
+    # WKT parsen: "POLYGON((lon1 lat1, lon2 lat2, ...))"
+    coords_str = wkt.replace("POLYGON((", "").replace("))", "")
+    points = []
+    radius_deg = radius_m / 111320.0
+    for pair in coords_str.split(","):
+        lon_s, lat_s = pair.strip().split()
+        px = (float(lon_s) - (lon_center - radius_deg)) / (2 * radius_deg) * img_size
+        py = ((lat_center + radius_deg) - float(lat_s)) / (2 * radius_deg) * img_size
+        points.append((int(px), int(py)))
+    return points
+
+
+def draw_overlay(image, geometry_wkt, housenumber, lat, lon, radius_m):
+    """Zeichnet Gebäudepolygon + Hausnummer auf ein Pillow-Image."""
+    from PIL import ImageDraw, ImageFont
+
+    overlay = image.copy()
+    draw = ImageDraw.Draw(overlay, "RGBA")
+    size = image.size[0]
+
+    if geometry_wkt:
+        points = wkt_to_pixel_coords(geometry_wkt, lat, lon, radius_m, size)
+        # Füllung 20% opacity rot
+        draw.polygon(points, fill=(255, 0, 0, 51), outline=(255, 0, 0, 255))
+
+        # Hausnummer als Label in der Mitte des Polygons
+        if housenumber and points:
+            cx = sum(p[0] for p in points) // len(points)
+            cy = sum(p[1] for p in points) // len(points)
+            try:
+                font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 14)
+            except (OSError, IOError):
+                font = ImageFont.load_default()
+            # Weißer Text mit schwarzem Outline
+            for dx in [-1, 0, 1]:
+                for dy in [-1, 0, 1]:
+                    draw.text((cx + dx, cy + dy), housenumber, fill=(0, 0, 0, 255), font=font, anchor="mm")
+            draw.text((cx, cy), housenumber, fill=(255, 255, 255, 255), font=font, anchor="mm")
+
+    return overlay
+
+
+def compose_image(clean_image, geometry_wkt, housenumber, lat, lon, imagery_cfg):
+    """Erstellt Bild je nach overlay/double Config."""
+    do_overlay = imagery_cfg.get("overlay", True)
+    do_double = imagery_cfg.get("double", True)
+    radius_m = imagery_cfg["bbox_radius_m"]
+
+    if not do_overlay:
+        return clean_image
+
+    overlay_image = draw_overlay(clean_image, geometry_wkt, housenumber, lat, lon, radius_m)
+
+    if not do_double:
+        return overlay_image
+
+    # Overlay links, Clean rechts
+    size = clean_image.size[0]
+    combined = Image.new("RGB", (size * 2, size))
+    combined.paste(overlay_image, (0, 0))
+    combined.paste(clean_image, (size, 0))
+    return combined
+
+
+def fetch_image_direct(lat, lon, source_cfg, imagery_cfg, geometry_wkt=None, housenumber=None):
+    """Lädt Bild als 3x3 Tile-Grid (XYZ) oder per WMS. Gibt zusammengesetztes Bild zurück."""
+    if source_cfg["type"] == "wms":
+        return fetch_image_wms(lat, lon, source_cfg, imagery_cfg, geometry_wkt=geometry_wkt, housenumber=housenumber)
+
+    zoom = imagery_cfg["zoom"]
+    cx, cy = latlon_to_tile(lat, lon, zoom)
+    url_template = source_cfg["url"]
+
+    tile_size = 256
+    grid = 3
+    combined = Image.new("RGB", (tile_size * grid, tile_size * grid))
+
+    if VERBOSE:
+        print(f"  [VERBOSE] Tile-Grid 3x3 um ({cx},{cy}) bei zoom={zoom}")
+
+    for dy in range(-1, 2):
+        for dx in range(-1, 2):
+            tx, ty = cx + dx, cy + dy
+            url = url_template.format(z=zoom, x=tx, y=ty)
+            if VERBOSE:
+                print(f"  [VERBOSE] Tile ({tx},{ty}): {url[:100]}…")
+            resp = requests.get(url, timeout=imagery_cfg["tile_request_timeout"])
+            resp.raise_for_status()
+            tile = Image.open(io.BytesIO(resp.content))
+            combined.paste(tile, ((dx + 1) * tile_size, (dy + 1) * tile_size))
+            time.sleep(1.0 / imagery_cfg.get("tile_rate_limit", 2))
+
+    clean = combined.resize((imagery_cfg["image_size"], imagery_cfg["image_size"]))
+    return compose_image(clean, geometry_wkt, housenumber, lat, lon, imagery_cfg)
+
+
+def fetch_image_wms(lat, lon, source_cfg, imagery_cfg, geometry_wkt=None, housenumber=None):
+    """WMS GetMap Request mit BBox um lat/lon."""
+    from owslib.wms import WebMapService
+
+    radius_deg = imagery_cfg["bbox_radius_m"] / 111320.0
+    bbox = (lon - radius_deg, lat - radius_deg, lon + radius_deg, lat + radius_deg)
+
+    if VERBOSE:
+        print(f"  [VERBOSE] WMS: {source_cfg['url'][:100]}")
+        print(f"  [VERBOSE] BBox: {bbox}")
+
+    wms = WebMapService(source_cfg["url"], version="1.3.0")
+    layer = source_cfg.get("layer") or list(wms.contents.keys())[0]
+    if VERBOSE:
+        print(f"  [VERBOSE] WMS Layer: {layer}")
+
+    response = wms.getmap(
+        layers=[layer],
+        srs="EPSG:4326",
+        bbox=bbox,
+        size=(imagery_cfg["image_size"], imagery_cfg["image_size"]),
+        format="image/jpeg",
+        timeout=imagery_cfg["tile_request_timeout"],
+    )
+    clean = Image.open(io.BytesIO(response.read()))
+    return compose_image(clean, geometry_wkt, housenumber, lat, lon, imagery_cfg)
+
+
+def fetch_image_qgis(lat, lon, source_cfg, imagery_cfg, output_path, geometry_wkt=None, housenumber=None):
+    """Führt PyQGIS-Script im Container aus. Rendert zwei Bilder (clean + overlay) nebeneinander."""
+    radius = imagery_cfg["bbox_radius_m"]
+    size = imagery_cfg["image_size"]
+    url = source_cfg["url"]
+    layer_name = source_cfg.get("layer", "")
+    src_type = source_cfg["type"]
+    geom_wkt = geometry_wkt or ""
+    hn = housenumber or ""
+
+    script = f"""
+import os, sys, pathlib
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["XDG_RUNTIME_DIR"] = "/tmp/runtime-qgis"
+os.environ["HOME"] = "/tmp/qgis-home"
+
+for d in ["/tmp/qgis-home", "/tmp/qgis-home/.local/share/profiles/default", "/tmp/qgis-home/.local/share/profiles/default/fonts", "/tmp/oauth2-cache"]:
+    pathlib.Path(d).mkdir(parents=True, exist_ok=True)
+pathlib.Path("/tmp/runtime-qgis").mkdir(mode=0o700, parents=True, exist_ok=True)
+os.chmod("/tmp/runtime-qgis", 0o700)
+
+sys.path.insert(0, "/usr/share/qgis/python")
+sys.path.insert(0, "/usr/share/qgis/python/plugins")
+
+from qgis.core import *
+from PyQt5.QtCore import QSize, Qt
+from PyQt5.QtGui import QColor, QFont, QImage, QPainter
+
+app = QgsApplication([], False)
+app.setPrefixPath("/usr", True)
+app.initQgis()
+
+lat, lon = {lat}, {lon}
+radius = {radius}
+size = {size}
+geom_wkt = "{geom_wkt}"
+housenumber = "{hn}"
+
+radius_deg = radius / 111320.0
+xmin, ymin = lon - radius_deg, lat - radius_deg
+xmax, ymax = lon + radius_deg, lat + radius_deg
+extent = QgsRectangle(xmin, ymin, xmax, ymax)
+
+if "{src_type}" == "wms":
+    uri = "url={url}&layers={layer_name}&styles=&format=image/jpeg&crs=EPSG:4326&IgnoreGetMapUrl=1"
+    sat = QgsRasterLayer(uri, "sat", "wms")
+else:
+    uri = "type=xyz&url={url}"
+    sat = QgsRasterLayer(uri, "sat", "wms")
+
+if not sat.isValid():
+    print(f"FEHLER: Layer ungueltig. URI: {{uri}}", file=sys.stderr)
+    sys.exit(1)
+
+# ─── Render 1: Clean (rechts) ───
+settings = QgsMapSettings()
+settings.setLayers([sat])
+settings.setExtent(extent)
+settings.setOutputSize(QSize(size, size))
+render = QgsMapRendererParallelJob(settings)
+render.start()
+render.waitForFinished()
+img_clean = render.renderedImage()
+
+# ─── Render 2: Mit Overlay (links) ───
+layers = [sat]
+
+if geom_wkt:
+    vl = QgsVectorLayer("Polygon?crs=EPSG:4326", "building", "memory")
+    pr = vl.dataProvider()
+    pr.addAttributes([QgsField("hn", 10)])  # 10 = QVariant.String
+    vl.updateFields()
+
+    feat = QgsFeature(vl.fields())
+    feat.setGeometry(QgsGeometry.fromWkt(geom_wkt))
+    feat.setAttribute("hn", housenumber)
+    pr.addFeatures([feat])
+    vl.updateExtents()
+
+    # Styling: rote Umrandung, 20% opacity Füllung
+    symbol = QgsFillSymbol.createSimple({{}})
+    symbol.setColor(QColor(255, 0, 0, 51))  # 20% opacity
+    symbol.symbolLayer(0).setStrokeColor(QColor(255, 0, 0, 255))
+    symbol.symbolLayer(0).setStrokeWidth(1.5)
+    vl.setRenderer(QgsSingleSymbolRenderer(symbol))
+
+    # Label mit Hausnummer
+    label_settings = QgsPalLayerSettings()
+    label_settings.fieldName = "hn"
+    text_format = QgsTextFormat()
+    text_format.setSize(12)
+    text_format.setColor(QColor(255, 255, 255))
+    buf = QgsTextBufferSettings()
+    buf.setEnabled(True)
+    buf.setSize(1.5)
+    buf.setColor(QColor(0, 0, 0))
+    text_format.setBuffer(buf)
+    label_settings.setFormat(text_format)
+    labeling = QgsVectorLayerSimpleLabeling(label_settings)
+    vl.setLabeling(labeling)
+    vl.setLabelsEnabled(True)
+
+    QgsProject.instance().addMapLayer(vl, False)
+    layers = [vl, sat]
+
+settings2 = QgsMapSettings()
+settings2.setLayers(layers)
+settings2.setExtent(extent)
+settings2.setOutputSize(QSize(size, size))
+render2 = QgsMapRendererParallelJob(settings2)
+render2.start()
+render2.waitForFinished()
+img_overlay = render2.renderedImage()
+
+# ─── Zusammenkleben: Overlay links, Clean rechts ───
+combined = QImage(size * 2, size, QImage.Format_RGB32)
+painter = QPainter(combined)
+painter.drawImage(0, 0, img_overlay)
+painter.drawImage(size, 0, img_clean)
+painter.end()
+
+pathlib.Path("/data/qgis_output").mkdir(parents=True, exist_ok=True)
+combined.save("/data/qgis_output/{output_path}")
+print(f"OK: /data/qgis_output/{output_path}")
+app.exitQgis()
+"""
+    result = subprocess.run(
+        ["podman", "exec", "qgis", "python3", "-c", script],
+        capture_output=True, text=True, timeout=120,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"QGIS Fehler: {result.stderr}")
+
+    local_path = Path("qgis_output") / output_path
+    return Image.open(local_path)
+
+
+# ─── API Keys ────────────────────────────────────────────────────────
+
+
+def load_api_keys():
+    """Lädt API-Keys aus .PV_D-A-CHenv in os.environ für LiteLLM."""
+    env = dotenv_values(ENV_FILE)
+    key_names = [
+        "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+        "GROQ_API_KEY", "MISTRAL_API_KEY", "XAI_API_KEY",
+    ]
+    loaded = []
+    for k in key_names:
+        if env.get(k) and k not in os.environ:
+            os.environ[k] = env[k]
+            loaded.append(k)
+    if VERBOSE:
+        present = [k for k in key_names if os.environ.get(k)]
+        print(f"  [VERBOSE] API-Keys geladen: {', '.join(loaded) if loaded else 'keine neuen'}")
+        print(f"  [VERBOSE] API-Keys verfügbar: {', '.join(present) if present else 'keine'}")
+
+
+# ─── Datenblatt (savepic) ─────────────────────────────────────────────
+
+
+def save_datasheet(image, plz, street, housenumber, osm_context, vision_result, config):
+    """Speichert Bild mit weißem Datenbereich darunter als Datenblatt-JPG."""
+    from PIL import ImageDraw, ImageFont
+
+    img_w, img_h = image.size
+    questions = config["vision"]["questions"]
+    imagery_cfg = config.get("imagery", {})
+
+    # ─── Text umbrechen ───
+    def wrap_text(text, font, max_width, draw):
+        """Bricht Text um damit er in max_width passt. Gibt Liste von Zeilen zurück."""
+        words = text.split()
+        lines_out = []
+        current = ""
+        for word in words:
+            test = f"{current} {word}".strip()
+            bbox = draw.textbbox((0, 0), test, font=font)
+            if bbox[2] > max_width and current:
+                lines_out.append(current)
+                current = word
+            else:
+                current = test
+        if current:
+            lines_out.append(current)
+        return lines_out if lines_out else [""]
+
+    # Dummy-Draw für Textmessung
+    _dummy = Image.new("RGB", (1, 1))
+    _draw = ImageDraw.Draw(_dummy)
+
+    # ─── Daten sammeln ───
+    raw_lines = []
+    raw_lines.append(("title", f"{street} {housenumber}, {plz}"))
+    raw_lines.append(("spacer", ""))
+
+    # OSM-Daten
+    if osm_context:
+        raw_lines.append(("header", "OSM-Daten"))
+        for k, v in osm_context.items():
+            if v:
+                raw_lines.append(("data", f"{k}: {v}"))
+        raw_lines.append(("spacer", ""))
+
+    # Vision-Fragen + Antworten
+    if vision_result:
+        raw_lines.append(("header", "Vision-Analyse"))
+        for key, spec in questions.items():
+            answer = vision_result.get(key, "–")
+            cert = vision_result.get(f"{key}_certainty")
+            cert_str = f"  (certainty: {cert})" if cert is not None else ""
+            raw_lines.append(("question", f"Q: {spec['question']}"))
+            raw_lines.append(("answer", f"A: {answer}{cert_str}"))
+
+        # Berechnete Felder
+        if "potential_kwp" in vision_result:
+            raw_lines.append(("spacer", ""))
+            raw_lines.append(("data", f"potential_kwp: {vision_result['potential_kwp']} kWp"))
+
+    # Metadaten
+    raw_lines.append(("spacer", ""))
+    raw_lines.append(("meta", f"Bildausschnitt: {imagery_cfg.get('bbox_radius_m', 60) * 2}x{imagery_cfg.get('bbox_radius_m', 60) * 2}m | Zoom: {imagery_cfg.get('zoom', 19)} | Modell: {config['vision']['model']}"))
+
+    # ─── Font-Größen ───
+    padding = 15
+    text_area_width = img_w - padding * 2
+
+    def get_font(size):
+        try:
+            return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", size)
+        except (OSError, IOError):
+            try:
+                return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size)
+            except (OSError, IOError):
+                return ImageFont.load_default()
+
+    # Iterativ Font-Größe finden die passt
+    for font_size in range(16, 7, -1):
+        font = get_font(font_size)
+        font_title = get_font(min(font_size + 6, 24))
+        font_header = get_font(min(font_size + 3, 20))
+        font_meta = get_font(max(8, font_size - 2))
+        line_height = font_size + 6
+
+        # Text umbrechen und Gesamthöhe berechnen
+        lines = []
+        for typ, text in raw_lines:
+            if typ == "spacer":
+                lines.append(("spacer", ""))
+            elif typ == "title":
+                for wl in wrap_text(text, font_title, text_area_width, _draw):
+                    lines.append(("title", wl))
+            elif typ == "header":
+                lines.append(("header", text))
+            elif typ == "question":
+                for wl in wrap_text(text, font, text_area_width - 5, _draw):
+                    lines.append(("question", wl))
+            elif typ == "answer":
+                for wl in wrap_text(text, font, text_area_width - 5, _draw):
+                    lines.append(("answer", wl))
+            elif typ == "meta":
+                for wl in wrap_text(text, font_meta, text_area_width, _draw):
+                    lines.append(("meta", wl))
+            else:
+                for wl in wrap_text(text, font, text_area_width, _draw):
+                    lines.append(("data", wl))
+
+        total_h = padding * 2
+        for typ, _ in lines:
+            if typ == "spacer":
+                total_h += int(line_height * 0.5)
+            elif typ == "title":
+                total_h += int(line_height * 1.3)
+            elif typ == "header":
+                total_h += line_height + 4
+            else:
+                total_h += line_height
+
+        if total_h <= img_h:
+            break
+
+    text_height = max(total_h, img_h)
+
+    # ─── Bild zusammenbauen ───
+    datasheet = Image.new("RGB", (img_w, img_h + text_height), (255, 255, 255))
+    datasheet.paste(image, (0, 0))
+
+    draw = ImageDraw.Draw(datasheet)
+    draw.line([(0, img_h), (img_w, img_h)], fill=(180, 180, 180), width=2)
+
+    y = img_h + padding
+    for typ, text in lines:
+        if typ == "spacer":
+            y += int(line_height * 0.5)
+            continue
+        elif typ == "title":
+            draw.text((padding, y), text, fill=(20, 20, 20), font=font_title)
+            y += int(line_height * 1.3)
+        elif typ == "header":
+            draw.text((padding, y), text, fill=(80, 80, 80), font=font_header)
+            y += line_height
+            draw.line([(padding, y), (img_w - padding, y)], fill=(200, 200, 200), width=1)
+            y += 4
+        elif typ == "question":
+            draw.text((padding + 5, y), text, fill=(100, 100, 100), font=font)
+            y += line_height
+        elif typ == "answer":
+            draw.text((padding + 5, y), text, fill=(30, 30, 30), font=font)
+            y += line_height
+        elif typ == "meta":
+            draw.text((padding, y), text, fill=(150, 150, 150), font=font_meta)
+            y += line_height
+        else:
+            draw.text((padding, y), text, fill=(50, 50, 50), font=font)
+            y += line_height
+
+    # ─── Speichern ───
+    safe_street = street.replace(" ", "_").replace("/", "_")
+    safe_hn = housenumber.replace("/", "_")
+    filename = f"{plz}_{safe_street}_{safe_hn}.jpg"
+
+    out_dir = Path("output")
+    out_dir.mkdir(exist_ok=True)
+    filepath = out_dir / filename
+    datasheet.save(str(filepath), "JPEG", quality=90)
+
+    if VERBOSE:
+        print(f"  [VERBOSE] Datenblatt gespeichert: {filepath} ({datasheet.size[0]}x{datasheet.size[1]}px, font={font_size}px)")
+
+
+# ─── Aufgabe 6: Vision-Pipeline (integriert) ─────────────────────────
+
+
+def run_vision_pipeline(engine, args, config):
+    """Vision-Pipeline: Bild holen → analysieren → DB-Writeback."""
+    if not args.picsonly:
+        load_api_keys()
+    imagery_cfg = config["imagery"]
+    vision_cfg = config["vision"]
+    store_blob = vision_cfg.get("store_image_blob", False) or args.yard
+
+    # Bestimme Source
+    source_mode = args.source
+    if source_mode is None:
+        source_mode = detect_source()
+    print(f"Bildquelle: {source_mode}")
+
+    # Für Map Source brauchen wir eine einzelne PLZ – bei multi-PLZ den ersten konkreten Wert nehmen
+    first_plz = args.plz.split(",")[0].strip().replace("*", "") if args.plz else ""
+    source_cfg = get_map_source(first_plz, args.country)
+    print(f"Kartenquelle: {source_cfg['name']} ({source_cfg['type']})")
+
+    # Hole Adressen mit allen Filtern
+    filter_clause, filter_params = build_filter_clause(args)
+    limit = args.limit if args.limit is not None else config.get("limit", 5)
+    limit_clause = "" if limit == 0 else f"LIMIT {limit}"
+
+    extra_tags = parse_osm_extra_tags(config)
+    extra_cols = "".join(f", {col}" for _, col in extra_tags)
+
+    # Status-Filter: default nur offene, --fill auch fertige mit Lücken, --rescan/--picsonly alles
+    if args.picsonly:
+        status_clause = "1=1"
+        mode_label = "PICSONLY"
+    elif args.rescan:
+        status_clause = "1=1"
+        mode_label = "RESCAN"
+    elif args.fill:
+        # Adressen die fertig sind aber NULL-Felder in Vision-Spalten haben
+        vision_keys = list(config["vision"]["questions"].keys())
+        null_checks = " OR ".join(f"{k} IS NULL" for k in vision_keys)
+        status_clause = f"(status = 'offen' OR ({null_checks}))"
+        mode_label = "FILL"
+    else:
+        status_clause = "status = 'offen'"
+        mode_label = None
+
+    query_sql = f"""SELECT address_id, plz, country, street, housenumber, city, lat, lon, geometry{extra_cols}
+            FROM pv_dach
+            WHERE {status_clause} AND {filter_clause}
+            {limit_clause}"""
+
+    if VERBOSE:
+        print(f"  [VERBOSE] Status-Clause: {status_clause}")
+        print(f"  [VERBOSE] SQL:\n    {query_sql.strip()}")
+        if filter_params:
+            print(f"  [VERBOSE] Params: {filter_params}")
+
+    with engine.connect() as conn:
+        rows = conn.execute(text(query_sql), filter_params).fetchall()
+
+    if not rows:
+        print("Keine Adressen gefunden.")
+        if VERBOSE:
+            with engine.connect() as conn:
+                total = conn.execute(text("SELECT COUNT(*) FROM pv_dach")).scalar()
+                offen = conn.execute(text("SELECT COUNT(*) FROM pv_dach WHERE status='offen'")).scalar()
+                print(f"  [VERBOSE] DB enthält {total} Adressen gesamt, {offen} offen")
+        return
+
+    total = len(rows)
+    fertig, fehler = 0, 0
+    mode_info = f" [{mode_label}]" if mode_label else ""
+    print(f"{total} Adressen zu verarbeiten{f' (LIMIT {limit})' if limit else ''}{mode_info}…\n")
+
+    for i, row in enumerate(rows, 1):
+        address_id, row_plz, row_country, street, housenumber, city, lat, lon, geometry_wkt = row[:9]
+        osm_context = {col: row[9 + j] for j, (_, col) in enumerate(extra_tags) if row[9 + j]}
+        label = f"{street} {housenumber} {row_plz} {city}".strip()
+        print(f"Verarbeite {i}/{total}: {label}…")
+
+        try:
+            lat_f, lon_f = float(lat), float(lon)
+            if VERBOSE:
+                print(f"  [VERBOSE] Koordinaten: {lat_f}, {lon_f}")
+
+            # Map Source pro Adresse (PLZ-spezifisch)
+            addr_source_cfg = get_map_source(row_plz, row_country)
+            if VERBOSE:
+                print(f"  [VERBOSE] Kartenquelle: {addr_source_cfg['name']} ({addr_source_cfg['type']})")
+                print(f"  [VERBOSE] URL: {addr_source_cfg['url'][:120]}…")
+
+            if source_mode == "qgis":
+                output_name = f"{address_id.replace('/', '_')}_{row_plz}.jpg"
+                if VERBOSE:
+                    print(f"  [VERBOSE] QGIS-Render: {output_name}")
+                    if geometry_wkt:
+                        print(f"  [VERBOSE] Polygon: {len(geometry_wkt)} chars WKT")
+                image = fetch_image_qgis(lat_f, lon_f, addr_source_cfg, imagery_cfg, output_name,
+                                         geometry_wkt=geometry_wkt, housenumber=housenumber)
+            else:
+                if VERBOSE:
+                    print(f"  [VERBOSE] Direct-Tile-Fetch: zoom={imagery_cfg['zoom']}, size={imagery_cfg['image_size']}px")
+                image = fetch_image_direct(lat_f, lon_f, addr_source_cfg, imagery_cfg,
+                                           geometry_wkt=geometry_wkt, housenumber=housenumber)
+
+            if VERBOSE:
+                print(f"  [VERBOSE] Bild erhalten: {image.size[0]}x{image.size[1]}px")
+                if osm_context:
+                    print(f"  [VERBOSE] OSM-Kontext: {osm_context}")
+
+            if args.picsonly:
+                # Nur Bild speichern, kein Vision-Call
+                if imagery_cfg.get("savepic", False):
+                    safe_street = street.replace(" ", "_").replace("/", "_")
+                    safe_hn = housenumber.replace("/", "_")
+                    filename = f"{row_plz}_{safe_street}_{safe_hn}.jpg"
+                    out_dir = Path("output")
+                    out_dir.mkdir(exist_ok=True)
+                    image.save(str(out_dir / filename), "JPEG", quality=90)
+                    print(f"  ✔ Bild gespeichert: output/{filename}")
+                else:
+                    print(f"  ✔ Bild gerendert ({image.size[0]}x{image.size[1]}px)")
+                fertig += 1
+                continue
+
+            # Vision-Analyse
+            if VERBOSE:
+                print(f"  [VERBOSE] Vision-Call: model={config['vision']['model']}")
+            result = analyze_image_vision(image, config, osm_context=osm_context)
+            if result is None:
+                print(f"  ✘ Vision-Analyse fehlgeschlagen")
+                fehler += 1
+                continue
+
+            if VERBOSE:
+                print(f"  [VERBOSE] Vision-Ergebnis: {json.dumps(result, ensure_ascii=False, indent=2)}")
+
+            # DB-Writeback
+            write_vision_result(engine, address_id, row_plz, row_country, result, config,
+                                store_blob=store_blob, image=image)
+            if VERBOSE:
+                print(f"  [VERBOSE] DB-Update: address_id={address_id}, status=fertig, blob={'ja' if store_blob else 'nein'}")
+
+            # Datenblatt speichern
+            if imagery_cfg.get("savepic", False):
+                save_datasheet(image, row_plz, street, housenumber, osm_context, result, config)
+
+            pv_info = "PV vorhanden" if result.get("pv_present") else "Kein PV"
+            kwp = result.get("potential_kwp", "?")
+            print(f"  ✔ {pv_info}, potential_kwp={kwp} kWp, shading={result.get('shading_score')}")
+            fertig += 1
+
+        except Exception as e:
+            print(f"  ✘ Fehler: {e}")
+            fehler += 1
+
+    # Verbleibende zählen
+    with engine.connect() as conn:
+        remaining = conn.execute(text(f"""
+            SELECT COUNT(*) FROM pv_dach
+            WHERE status = 'offen' AND {filter_clause}
+        """), filter_params).scalar()
+
+    print(f"\n{fertig} fertig, {fehler} Fehler. Verbleibend: {remaining} offen.")
+
+
+# ─── main() ──────────────────────────────────────────────────────────
+
+
+def main():
+    global VERBOSE
+    args = parse_args()
+    VERBOSE = args.verbose
+
+    db_cfg = load_env()
+    if VERBOSE:
+        print(f"[VERBOSE] DB: {db_cfg['user']}@{db_cfg['host']}:{db_cfg['port']}/{db_cfg['database']}")
+
+    engine = get_engine(db_cfg)
+
+    db_healthcheck(engine)
+
+    metadata = MetaData()
+    build_table(metadata)
+    ensure_schema(engine, metadata)
+
+    # Config laden und Auto-Migration
+    config = load_config()
+    if VERBOSE:
+        print(f"[VERBOSE] Config: {CONFIG_FILE}")
+        print(f"[VERBOSE] Limit: {config.get('limit', 5)}")
+        print(f"[VERBOSE] OSM extra_tags: {config.get('osm', {}).get('extra_tags', '-')}")
+        print(f"[VERBOSE] OSM include_in_vision: {config.get('osm', {}).get('include_in_vision', False)}")
+        print(f"[VERBOSE] Vision model: {config['vision']['model']}")
+        print(f"[VERBOSE] Vision fallback: {config['vision'].get('fallback_models', [])}")
+        print(f"[VERBOSE] Vision questions: {', '.join(config['vision']['questions'].keys())}")
+        print(f"[VERBOSE] include_certainty: {config['vision'].get('include_certainty', False)}")
+        print(f"[VERBOSE] store_image_blob: {config['vision'].get('store_image_blob', False)}")
+        print(f"[VERBOSE] Imagery: zoom={config['imagery']['zoom']}, bbox={config['imagery']['bbox_radius_m']}m, size={config['imagery']['image_size']}px")
+        print(f"[VERBOSE] Map-Sources: {MAP_SOURCES_FILE}")
+    ensure_osm_columns(engine, config)
+    ensure_vision_columns(engine, config)
+
+    if args.stats_only:
+        show_stats(engine, args)
+        return
+
+    # Validate: --street/--housenumbers require --plz
+    if (args.street or args.housenumbers) and not args.plz:
+        print("✘ --street/--housenumbers benötigt --plz")
+        sys.exit(1)
+
+    # Validate: --plz requires --country (except for --export and --stats-only)
+    if args.plz and not args.country and not args.export:
+        print("✘ --plz benötigt --country (AT, DE oder CH)")
+        sys.exit(1)
+
+    if args.export:
+        export_csv(engine, args=args)
+        return
+
+    if args.osm_only:
+        if not args.plz:
+            print("✘ --osm-only benötigt --plz")
+            sys.exit(1)
+        if not args.country:
+            print("✘ --osm-only benötigt --country (AT, DE oder CH)")
+            sys.exit(1)
+
+    # OSM-Import: bei --plz + --country immer zuerst Adressen ziehen (außer --noosm)
+    if args.plz and args.country and not args.noosm:
+        plz_list = [p.strip() for p in args.plz.split(",")]
+        expanded = []
+        for plz in plz_list:
+            if "*" in plz:
+                expanded.extend(expand_plz_wildcard(plz, args.country))
+            elif "-" in plz:
+                lo, hi = plz.split("-", 1)
+                expanded.extend(str(p) for p in range(int(lo.strip()), int(hi.strip()) + 1))
+            else:
+                expanded.append(plz)
+
+        if VERBOSE:
+            print(f"  [VERBOSE] PLZ-Liste expandiert: {len(expanded)} PLZs")
+            if len(expanded) <= 20:
+                print(f"  [VERBOSE] PLZs: {', '.join(expanded)}")
+
+        plz_sleep = config.get("plz_sleep", 0)
+
+        for i, plz in enumerate(expanded, 1):
+            print(f"\n{'─'*40}")
+            print(f"OSM-Import {i}/{len(expanded)}: PLZ {plz} ({args.country})")
+            elements = fetch_osm(plz, args.country)
+            if elements:
+                import_osm(engine, plz, args.country, elements, config)
+            if plz_sleep > 0 and i < len(expanded):
+                if VERBOSE:
+                    print(f"  [VERBOSE] Pause {plz_sleep}s …")
+                time.sleep(plz_sleep)
+
+        if args.osm_only:
+            return
+
+    # Vision-Pipeline: --plz+--country, oder --fill/--rescan/--picsonly (auch ohne PLZ)
+    if args.fill or args.rescan or args.picsonly or (args.plz and args.country):
+        run_vision_pipeline(engine, args, config)
+        return
+
+    if not any([args.osm_only, args.stats_only, args.export, args.yard]):
+        print("Kein Modus gewählt. Nutze --help für Optionen.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,8 +1,8 @@
 # M2.1 Auftrag – Config-gesteuertes Vision-System
 
 ## Pflicht: Zuerst vollständig lesen
-- pv_dach.py (bestehender M2 Prototyp)
-- pv_dach.toml (Config mit neuen [vision.questions])
+- PV_D-A-CH.py (bestehender M2 Prototyp)
+- PV_D-A-CH.toml (Config mit neuen [vision.questions])
 - map_sources.toml
 - .PV_D-A-CHenv
 
@@ -10,7 +10,7 @@
 
 ## Aufgabe 1: Config-gesteuerter Prompt
 
-Die `pv_dach.toml` enthält `[vision.questions]` in diesem Format:
+Die `PV_D-A-CH.toml` enthält `[vision.questions]` in diesem Format:
 ```toml
 key = { type = "float|int|bool|string", question = "Anweisung" }
 ```
@@ -87,7 +87,7 @@ Vision-Pipeline, Export, Stats: alle nutzen dieselben Filter-Funktionen.
 ## Aufgabe 6: Integration in main()
 
 Vollständiger Flow wenn --plz + --country (ohne --osm-only, --export, --stats-only):
-1. Config laden (pv_dach.toml)
+1. Config laden (PV_D-A-CH.toml)
 2. ensure_vision_columns() ausfuehren (Auto-Migration)
 3. Source ermitteln (auto-detect oder --source flag)
 4. Adressen mit status="offen" laden (mit --street/--housenumbers Filter)
@@ -102,13 +102,13 @@ Vollständiger Flow wenn --plz + --country (ohne --osm-only, --export, --stats-o
 Fuhre diese Tests aus:
 
 Test 1 - Stats:
-  source venv/bin/activate && python pv_dach.py --stats-only
+  source venv/bin/activate && python PV_D-A-CH.py --stats-only
 
 Test 2 - Street/Housenumber Filter:
-  python pv_dach.py --plz 75210 --country DE --street "berg*" --housenumbers "3"
+  python PV_D-A-CH.py --plz 75210 --country DE --street "berg*" --housenumbers "3"
 
 Test 3 - Mini Vision-Run (5 Adressen):
-  python pv_dach.py --plz 75210 --country DE
+  python PV_D-A-CH.py --plz 75210 --country DE
 
 ---
 

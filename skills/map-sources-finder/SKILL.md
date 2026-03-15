@@ -1,6 +1,6 @@
 ---
 name: map-sources-finder
-description: "Find the best and most current satellite/aerial imagery source (WMS/WMTS/XYZ) for a given PLZ in D-A-CH. Updates map_sources.toml with the optimal source URL. Use when: adding a new PLZ region, checking if better imagery exists, or setting up map sources before running pv_dach.py vision analysis."
+description: "Find the best and most current satellite/aerial imagery source (WMS/WMTS/XYZ) for a given PLZ in D-A-CH. Updates map_sources.toml with the optimal source URL. Use when: adding a new PLZ region, checking if better imagery exists, or setting up map sources before running PV_D-A-CH.py vision analysis."
 ---
 
 # Map Sources Finder
@@ -9,7 +9,7 @@ Find and configure the best aerial/satellite imagery for a PLZ in Germany, Austr
 
 ## File Location
 
-The config file to update: `map_sources.toml` in the pv_dach.py project directory.
+The config file to update: `map_sources.toml` in the PV_D-A-CH.py project directory.
 
 ## Workflow
 

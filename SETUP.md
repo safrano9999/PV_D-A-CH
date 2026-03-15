@@ -13,7 +13,7 @@ pip install -r requirements.txt
 ### 2. MariaDB
 - Host: `127.0.0.1:3306`
 - User/DB: siehe `.PV_D-A-CHenv`
-- Schema wird automatisch beim ersten Start von `pv_dach.py` angelegt
+- Schema wird automatisch beim ersten Start von `PV_D-A-CH.py` angelegt
 
 ### 3. QGIS Container (optional, für `--source qgis`)
 - Image: `docker.io/qgis/qgis:latest`
@@ -36,5 +36,5 @@ chmod o+w ~/safrano9999/PV_D-A-CH/
 - Vision-API-Keys (VISION_API_TOKEN etc.)
 
 ### 6. Config-Files
-- `pv_dach.toml` – Vision-Parameter, Thresholds, Rate-Limits (wird in M2 erstellt)
+- `PV_D-A-CH.toml` – Vision-Parameter, Thresholds, Rate-Limits
 - `map_sources.toml` – Kartenquellen pro PLZ/Land/Default

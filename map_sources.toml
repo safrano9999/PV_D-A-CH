@@ -1,7 +1,7 @@
 # map_sources.toml – Kartenquellen für PV D-A-CH
 # 
 # Dieses File definiert welche Satellitenbilder/Luftbilder pro PLZ oder Region
-# verwendet werden. Das Skript pv_dach.py liest diese Datei und wählt die
+# verwendet werden. Das Skript PV_D-A-CH.py liest diese Datei und wählt die
 # passende Quelle für jede PLZ.
 #
 # Priorität: plz-spezifisch > land-spezifisch > default
@@ -51,7 +51,8 @@ notes = "Offizielles Schweizer Orthofoto. Kostenlos seit 2021. Beste Auflösung.
 # PLZ-SPEZIFISCH (überschreibt Land und Default)
 # ─────────────────────────────────────────────
 
-[plz.75210]
+# Baden-Württemberg: alle PLZs die mit 75 beginnen
+[plz."75*"]
 url = "https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C?"
 type = "wms"
 layer = "IMAGES_DOP_20_RGB"
