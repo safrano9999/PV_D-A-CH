@@ -261,8 +261,10 @@ def build_table(metadata):
         Column("lat", DECIMAL(10, 7)),
         Column("lon", DECIMAL(10, 7)),
         Column("osm_timestamp", DateTime),
+        Column("osm_element_timestamp", DateTime, nullable=True),
         Column("vision_timestamp", DateTime, nullable=True),
-        Column("status", String(20), server_default="offen"),
+        Column("imagery_timestamp", DateTime, nullable=True),
+        Column("status", Integer, server_default="0"),
         Column("sat_image_blob", LargeBinary().with_variant(LargeBinary(length=2**24 - 1), "mysql"), nullable=True),
         UniqueConstraint("country", "plz", "address_id", name="uq_address_country"),
     )
@@ -285,6 +287,23 @@ def ensure_schema(engine, metadata):
         if "country" not in cols:
             conn.execute(text("ALTER TABLE pv_dach ADD COLUMN country VARCHAR(2) NULL AFTER id"))
             print("Migration: Spalte 'country' hinzugefügt")
+        if "osm_element_timestamp" not in cols:
+            conn.execute(text("ALTER TABLE pv_dach ADD COLUMN osm_element_timestamp DATETIME NULL"))
+            print("Migration: Spalte 'osm_element_timestamp' hinzugefügt")
+        if "imagery_timestamp" not in cols:
+            conn.execute(text("ALTER TABLE pv_dach ADD COLUMN imagery_timestamp DATETIME NULL"))
+            print("Migration: Spalte 'imagery_timestamp' hinzugefügt")
+
+        # Status-Migration: VARCHAR 'offen'/'fertig' → INT 0/1/2
+        col_info = conn.execute(text("SHOW COLUMNS FROM pv_dach WHERE Field='status'")).fetchone()
+        if col_info and "varchar" in str(col_info[1]).lower():
+            print("Migration: status VARCHAR → INT …")
+            conn.execute(text("ALTER TABLE pv_dach ADD COLUMN status_new INT DEFAULT 0"))
+            conn.execute(text("UPDATE pv_dach SET status_new = CASE WHEN status = 'fertig' THEN 2 ELSE 1 END"))
+            conn.execute(text("ALTER TABLE pv_dach DROP COLUMN status"))
+            conn.execute(text("ALTER TABLE pv_dach CHANGE status_new status INT DEFAULT 0"))
+            print("Migration: status auf INT umgestellt (offen→1, fertig→2)")
+
         indexes = [r[2] for r in conn.execute(text("SHOW INDEX FROM pv_dach")).fetchall()]
         if "uq_address" in indexes:
             conn.execute(text("DROP INDEX uq_address ON pv_dach"))
@@ -511,7 +530,8 @@ def write_vision_result(engine, address_id, plz, country, result, config, store_
         params["potential_kwp"] = result["potential_kwp"]
 
     set_parts.append("vision_timestamp = NOW()")
-    set_parts.append("status = 'fertig'")
+    set_parts.append("imagery_timestamp = NOW()")
+    set_parts.append("status = 2")
 
     # Blob speichern wenn gewünscht
     if store_blob and image is not None:
@@ -544,11 +564,13 @@ def show_stats(engine, args=None):
 
     with engine.connect() as conn:
         total = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where}"), params).scalar()
-        done = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where} AND status='fertig'"), params).scalar()
-        offen = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where} AND status='offen'"), params).scalar()
+        nodes = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where} AND status=0"), params).scalar()
+        ways = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where} AND status=1"), params).scalar()
+        done = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where} AND status=2"), params).scalar()
+    offen = nodes + ways
     print(f"Gesamt-Adressen: {total}")
-    print(f"Fertig:          {done}")
-    print(f"Offen:           {offen}")
+    print(f"Offen:           {offen} ({nodes} Nodes, {ways} Ways)")
+    print(f"Vision fertig:   {done}")
 
 
 def load_config():
@@ -615,21 +637,24 @@ def get_map_source(plz, country):
 
 
 def fetch_osm(plz, country):
-    query = f"""[out:json][timeout:60];
+    """Holt Adress-Elemente UND Gebäudepolygone aus Overpass.
+    Gibt (address_elements, building_ways) zurück."""
+    query = f"""[out:json][timeout:90];
 area["ISO3166-1"="{country}"]->.country;
 area["postal_code"="{plz}"](area.country)->.searchArea;
 (
   node["addr:street"]["addr:housenumber"](area.searchArea);
   way["addr:street"]["addr:housenumber"](area.searchArea);
+  way["building"](area.searchArea);
 );
-out geom;"""
+out geom meta;"""
 
     print(f"Overpass-Abfrage für PLZ {plz} ({country}) …")
     if VERBOSE:
         print(f"  [VERBOSE] Overpass-URL: {OVERPASS_URL}")
         print(f"  [VERBOSE] Query:\n{query}")
     try:
-        resp = requests.post(OVERPASS_URL, data={"data": query}, timeout=90)
+        resp = requests.post(OVERPASS_URL, data={"data": query}, timeout=120)
         resp.raise_for_status()
         if VERBOSE:
             print(f"  [VERBOSE] HTTP {resp.status_code}, {len(resp.content)} bytes")
@@ -641,14 +666,33 @@ out geom;"""
     elements = data.get("elements", [])
     if not elements:
         print(f"Keine Adressen für PLZ {plz} gefunden – übersprungen.")
-        return []
+        return [], []
 
-    print(f"{len(elements)} Elemente von Overpass erhalten.")
+    # Trennen: Adress-Elemente vs. reine Gebäude-Ways (ohne Adresse)
+    address_elements = []
+    building_ways = []
+    address_way_ids = set()
+
+    for el in elements:
+        tags = el.get("tags", {})
+        has_address = "addr:street" in tags and "addr:housenumber" in tags
+        if has_address:
+            address_elements.append(el)
+            if el["type"] == "way":
+                address_way_ids.add(el["id"])
+        elif el["type"] == "way" and "building" in tags:
+            building_ways.append(el)
+
+    # Ways die sowohl Adresse als auch Gebäude sind, sind schon in address_elements
+    # und brauchen nicht nochmal in building_ways (haben bereits Polygon)
+
+    print(f"{len(address_elements)} Adressen + {len(building_ways)} Gebäudepolygone von Overpass erhalten.")
     if VERBOSE:
-        nodes = sum(1 for e in elements if e["type"] == "node")
-        ways = sum(1 for e in elements if e["type"] == "way")
-        print(f"  [VERBOSE] Davon: {nodes} Nodes, {ways} Ways")
-    return elements
+        addr_nodes = sum(1 for e in address_elements if e["type"] == "node")
+        addr_ways = sum(1 for e in address_elements if e["type"] == "way")
+        print(f"  [VERBOSE] Adressen: {addr_nodes} Nodes, {addr_ways} Ways")
+        print(f"  [VERBOSE] Gebäude-Ways (ohne Adresse): {len(building_ways)}")
+    return address_elements, building_ways
 
 
 def geom_to_wkt(el):
@@ -658,26 +702,89 @@ def geom_to_wkt(el):
     geom = el.get("geometry", [])
     if not geom:
         return None
-    coords = " ".join(f"{p['lon']} {p['lat']}" for p in geom)
+    coords = ", ".join(f"{p['lon']} {p['lat']}" for p in geom)
     return f"POLYGON(({coords}))"
 
 
-def import_osm(engine, plz, country, elements, config):
+def point_in_polygon(lat, lon, geom_points):
+    """Ray-Casting: prüft ob (lat, lon) innerhalb des Polygons liegt.
+    geom_points = Liste von {lat, lon} Dicts (Overpass geometry)."""
+    n = len(geom_points)
+    inside = False
+    j = n - 1
+    for i in range(n):
+        yi, xi = geom_points[i]["lat"], geom_points[i]["lon"]
+        yj, xj = geom_points[j]["lat"], geom_points[j]["lon"]
+        if ((yi > lat) != (yj > lat)) and (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def match_building_polygons(address_elements, building_ways):
+    """Ordnet Adress-Nodes das Gebäudepolygon zu per Point-in-Polygon.
+    Polygon-Pool: reine Gebäude-Ways UND Adress-Ways (die haben auch Polygone).
+    Gibt dict: address_element_id -> WKT string."""
+    matches = {}
+    nodes_without_geom = [el for el in address_elements if el["type"] == "node"]
+    if not nodes_without_geom:
+        return matches
+
+    # Polygon-Pool: Gebäude-Ways ohne Adresse + Adress-Ways mit Geometry
+    all_polygon_ways = list(building_ways)
+    for el in address_elements:
+        if el["type"] == "way" and el.get("geometry"):
+            all_polygon_ways.append(el)
+
+    if not all_polygon_ways:
+        return matches
+
+    if VERBOSE:
+        print(f"  [VERBOSE] Point-in-Polygon: {len(nodes_without_geom)} Nodes vs {len(all_polygon_ways)} Polygone ({len(building_ways)} Gebäude + {len(all_polygon_ways) - len(building_ways)} Adress-Ways)")
+
+    for node in nodes_without_geom:
+        node_lat = node["lat"]
+        node_lon = node["lon"]
+        for bw in all_polygon_ways:
+            geom = bw.get("geometry", [])
+            if not geom:
+                continue
+            if point_in_polygon(node_lat, node_lon, geom):
+                wkt = ", ".join(f"{p['lon']} {p['lat']}" for p in geom)
+                matches[node["id"]] = f"POLYGON(({wkt}))"
+                if VERBOSE:
+                    print(f"    [VERBOSE] Node {node['id']} → Way {bw['id']} ({len(geom)} pts)")
+                break
+
+    if VERBOSE:
+        print(f"  [VERBOSE] {len(matches)}/{len(nodes_without_geom)} Nodes mit Gebäudepolygon gematcht")
+    return matches
+
+
+def import_osm(engine, plz, country, address_elements, building_ways, config):
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     extra_tags = parse_osm_extra_tags(config)
-    neu, aktualisiert = 0, 0
+    neu, aktualisiert, skip_muell, skip_exists = 0, 0, 0, 0
+
+    # Point-in-Polygon: Gebäudepolygone den Adress-Nodes zuordnen
+    pip_matches = match_building_polygons(address_elements, building_ways)
 
     with engine.begin() as conn:
-        # Geometry-Spalte sicherstellen
+        # Migrations
         existing_cols = {r[0] for r in conn.execute(text("SHOW COLUMNS FROM pv_dach")).fetchall()}
         if "geometry" not in existing_cols:
             conn.execute(text("ALTER TABLE pv_dach ADD COLUMN geometry TEXT NULL"))
             print("Migration: Spalte 'geometry' (TEXT) hinzugefügt")
+        if "osm_element_timestamp" not in existing_cols:
+            conn.execute(text("ALTER TABLE pv_dach ADD COLUMN osm_element_timestamp DATETIME NULL"))
+            print("Migration: Spalte 'osm_element_timestamp' (DATETIME) hinzugefügt")
+        if "imagery_timestamp" not in existing_cols:
+            conn.execute(text("ALTER TABLE pv_dach ADD COLUMN imagery_timestamp DATETIME NULL"))
+            print("Migration: Spalte 'imagery_timestamp' (DATETIME) hinzugefügt")
 
-        for el in elements:
+        for el in address_elements:
             tags = el.get("tags", {})
             if el["type"] == "way":
-                # out geom liefert bounds statt center – Centroid berechnen
                 geom = el.get("geometry", [])
                 if geom:
                     lat = sum(p["lat"] for p in geom) / len(geom)
@@ -694,76 +801,97 @@ def import_osm(engine, plz, country, elements, config):
             housenumber = tags.get("addr:housenumber", "")[:50]
             city = tags.get("addr:city", "")[:100]
 
+            # Polygon: direkt vom Way, oder via PiP
             wkt = geom_to_wkt(el)
+            if wkt is None and el["type"] == "node" and el["id"] in pip_matches:
+                wkt = pip_matches[el["id"]]
+
+            # Status: 0=Node mit PiP, 1=Way
+            if el["type"] == "way":
+                new_status = 1
+            elif wkt:
+                new_status = 0
+            else:
+                # Node ohne Polygon → Müll, skip
+                if VERBOSE:
+                    print(f"  [VERBOSE] SKIP (kein Polygon): {address_id}: {street} {housenumber}")
+                skip_muell += 1
+                continue
+
+            # OSM-Element-Timestamp (aus meta)
+            osm_el_ts = el.get("timestamp")  # z.B. "2019-07-23T18:29:15Z"
 
             if VERBOSE:
                 extra_info = " ".join(f"{t}={tags.get(t, '-')}" for t, _ in extra_tags)
-                geom_info = f"polygon={len(el.get('geometry', []))} pts" if wkt else "point"
-                print(f"  [VERBOSE] {address_id}: {street} {housenumber}, {city} | lat={lat} lon={lon} | {geom_info} | {extra_info}")
+                geom_info = f"polygon={len(el.get('geometry', []))} pts" if el.get("geometry") else "pip"
+                print(f"  [VERBOSE] {address_id} (s={new_status}): {street} {housenumber}, {city} | {geom_info} | {extra_info}")
 
-            # Extra-Tags aus Config
-            extra_values = {}
-            for osm_tag, col in extra_tags:
-                extra_values[col] = tags.get(osm_tag, "")[:255]
-
-            extra_set = "".join(f", {col}=:{col}" for _, col in extra_tags)
-            params_base = {
-                "street": street,
-                "hn": housenumber,
-                "city": city,
-                "lat": lat,
-                "lon": lon,
-                "geom": wkt,
-                "ts": now,
-                "country": country,
-                "plz": plz,
-                "aid": address_id,
-            }
-            params_base.update(extra_values)
-
+            # DB-Lookup: gleiche Adresse schon vorhanden? (plz + street + housenumber)
             existing = conn.execute(
-                text("SELECT id FROM pv_dach WHERE country = :country AND plz = :plz AND address_id = :aid"),
-                {"country": country, "plz": plz, "aid": address_id},
+                text("SELECT address_id, status FROM pv_dach WHERE country = :country AND plz = :plz AND street = :street AND housenumber = :hn"),
+                {"country": country, "plz": plz, "street": street, "hn": housenumber},
             ).fetchone()
 
             if existing:
+                existing_aid, existing_status = existing
+                # Bestehender Status >= neuer Status → skip
+                if existing_status >= new_status:
+                    if VERBOSE:
+                        print(f"    [VERBOSE] SKIP (bestehend {existing_aid} s={existing_status} >= neu s={new_status})")
+                    skip_exists += 1
+                    continue
+                # Neuer besser → überschreiben (Way ersetzt Node)
+                if VERBOSE:
+                    print(f"    [VERBOSE] UPGRADE: {existing_aid} (s={existing_status}) → {address_id} (s={new_status})")
+
+                extra_set = "".join(f", {col}=:{col}" for _, col in extra_tags)
+                extra_values = {}
+                for osm_tag, col in extra_tags:
+                    extra_values[col] = tags.get(osm_tag, "")[:255]
+
+                params_update = {
+                    "new_aid": address_id, "street": street, "hn": housenumber,
+                    "city": city, "lat": lat, "lon": lon, "geom": wkt,
+                    "ts": now, "osm_el_ts": osm_el_ts, "new_status": new_status,
+                    "country": country, "plz": plz, "old_aid": existing_aid,
+                }
+                params_update.update(extra_values)
                 conn.execute(
                     text(
-                        "UPDATE pv_dach SET street=:street, housenumber=:hn, city=:city"
-                        f"{extra_set}, lat=:lat, lon=:lon, geometry=:geom, osm_timestamp=:ts "
-                        "WHERE country=:country AND plz=:plz AND address_id=:aid"
+                        f"UPDATE pv_dach SET address_id=:new_aid, street=:street, housenumber=:hn, city=:city"
+                        f"{extra_set}, lat=:lat, lon=:lon, geometry=:geom, osm_timestamp=:ts,"
+                        f" osm_element_timestamp=:osm_el_ts, status=:new_status"
+                        f" WHERE country=:country AND plz=:plz AND address_id=:old_aid"
                     ),
-                    params_base,
+                    params_update,
                 )
                 aktualisiert += 1
             else:
+                # Neu einfügen
                 extra_cols = "".join(f", {col}" for _, col in extra_tags)
                 extra_vals = "".join(f", :{col}" for _, col in extra_tags)
+                extra_values = {}
+                for osm_tag, col in extra_tags:
+                    extra_values[col] = tags.get(osm_tag, "")[:255]
+
                 conn.execute(
                     text(
                         f"INSERT INTO pv_dach (country, plz, address_id, street, housenumber, city"
-                        f"{extra_cols}, lat, lon, geometry, osm_timestamp, status) "
+                        f"{extra_cols}, lat, lon, geometry, osm_timestamp, osm_element_timestamp, status) "
                         f"VALUES (:country, :plz, :aid, :street, :hn, :city"
-                        f"{extra_vals}, :lat, :lon, :geom, :ts, 'offen')"
+                        f"{extra_vals}, :lat, :lon, :geom, :ts, :osm_el_ts, :new_status)"
                     ),
                     {
-                        "country": country,
-                        "plz": plz,
-                        "aid": address_id,
-                        "street": street,
-                        "hn": housenumber,
-                        "city": city,
+                        "country": country, "plz": plz, "aid": address_id,
+                        "street": street, "hn": housenumber, "city": city,
                         **extra_values,
-                        "lat": lat,
-                        "lon": lon,
-                        "geom": wkt,
-                        "ts": now,
+                        "lat": lat, "lon": lon, "geom": wkt,
+                        "ts": now, "osm_el_ts": osm_el_ts, "new_status": new_status,
                     },
                 )
                 neu += 1
 
-    gesamt = neu + aktualisiert
-    print(f"{gesamt} Adressen importiert, {neu} neu, {aktualisiert} aktualisiert")
+    print(f"{neu + aktualisiert} Adressen importiert ({neu} neu, {aktualisiert} upgrades), {skip_muell} Müll-Nodes, {skip_exists} Duplikate übersprungen")
 
 
 def export_csv(engine, args=None, plz=None, country=None):
@@ -1110,6 +1238,12 @@ app.exitQgis()
         ["podman", "exec", "qgis", "python3", "-c", script],
         capture_output=True, text=True, timeout=120,
     )
+    if VERBOSE:
+        if result.stdout.strip():
+            print(f"  [VERBOSE] QGIS stdout: {result.stdout.strip()}")
+        if result.stderr.strip():
+            for line in result.stderr.strip().splitlines()[:10]:
+                print(f"  [VERBOSE] QGIS stderr: {line}")
     if result.returncode != 0:
         raise RuntimeError(f"QGIS Fehler: {result.stderr}")
 
@@ -1340,7 +1474,7 @@ def run_vision_pipeline(engine, args, config):
     extra_tags = parse_osm_extra_tags(config)
     extra_cols = "".join(f", {col}" for _, col in extra_tags)
 
-    # Status-Filter: default nur offene, --fill auch fertige mit Lücken, --rescan/--picsonly alles
+    # Status-Filter: 0=Node, 1=Way, 2=Vision fertig
     if args.picsonly:
         status_clause = "1=1"
         mode_label = "PICSONLY"
@@ -1348,13 +1482,12 @@ def run_vision_pipeline(engine, args, config):
         status_clause = "1=1"
         mode_label = "RESCAN"
     elif args.fill:
-        # Adressen die fertig sind aber NULL-Felder in Vision-Spalten haben
         vision_keys = list(config["vision"]["questions"].keys())
         null_checks = " OR ".join(f"{k} IS NULL" for k in vision_keys)
-        status_clause = f"(status = 'offen' OR ({null_checks}))"
+        status_clause = f"(status IN (0, 1) OR ({null_checks}))"
         mode_label = "FILL"
     else:
-        status_clause = "status = 'offen'"
+        status_clause = "status IN (0, 1)"
         mode_label = None
 
     query_sql = f"""SELECT address_id, plz, country, street, housenumber, city, lat, lon, geometry{extra_cols}
@@ -1376,7 +1509,7 @@ def run_vision_pipeline(engine, args, config):
         if VERBOSE:
             with engine.connect() as conn:
                 total = conn.execute(text("SELECT COUNT(*) FROM pv_dach")).scalar()
-                offen = conn.execute(text("SELECT COUNT(*) FROM pv_dach WHERE status='offen'")).scalar()
+                offen = conn.execute(text("SELECT COUNT(*) FROM pv_dach WHERE status IN (0, 1)")).scalar()
                 print(f"  [VERBOSE] DB enthält {total} Adressen gesamt, {offen} offen")
         return
 
@@ -1452,7 +1585,7 @@ def run_vision_pipeline(engine, args, config):
             write_vision_result(engine, address_id, row_plz, row_country, result, config,
                                 store_blob=store_blob, image=image)
             if VERBOSE:
-                print(f"  [VERBOSE] DB-Update: address_id={address_id}, status=fertig, blob={'ja' if store_blob else 'nein'}")
+                print(f"  [VERBOSE] DB-Update: address_id={address_id}, status=2, blob={'ja' if store_blob else 'nein'}")
 
             # Datenblatt speichern
             if imagery_cfg.get("savepic", False):
@@ -1471,7 +1604,7 @@ def run_vision_pipeline(engine, args, config):
     with engine.connect() as conn:
         remaining = conn.execute(text(f"""
             SELECT COUNT(*) FROM pv_dach
-            WHERE status = 'offen' AND {filter_clause}
+            WHERE status IN (0, 1) AND {filter_clause}
         """), filter_params).scalar()
 
     print(f"\n{fertig} fertig, {fehler} Fehler. Verbleibend: {remaining} offen.")
@@ -1563,9 +1696,9 @@ def main():
         for i, plz in enumerate(expanded, 1):
             print(f"\n{'─'*40}")
             print(f"OSM-Import {i}/{len(expanded)}: PLZ {plz} ({args.country})")
-            elements = fetch_osm(plz, args.country)
-            if elements:
-                import_osm(engine, plz, args.country, elements, config)
+            address_elements, building_ways = fetch_osm(plz, args.country)
+            if address_elements:
+                import_osm(engine, plz, args.country, address_elements, building_ways, config)
             if plz_sleep > 0 and i < len(expanded):
                 if VERBOSE:
                     print(f"  [VERBOSE] Pause {plz_sleep}s …")
