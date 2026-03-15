@@ -24,8 +24,8 @@ double = true        # Zwei Bilder nebeneinander (overlay links, clean rechts). 
 savepic = true       # Bild als Datenblatt speichern (Sat oben, weiße Fläche unten mit allen Daten)
 
 [vision]
-model = "gemini/gemini-flash-latest"
-fallback_models = ["openai/gpt-4o-mini", "anthropic/claude-haiku-4-5"]
+model = "anthropic/claude-haiku-4-5"
+fallback_models = []
 max_retries = 3
 request_timeout = 30
 batch_size = 10

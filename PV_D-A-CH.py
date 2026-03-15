@@ -46,6 +46,8 @@ try:
 except ModuleNotFoundError:
     import tomli as tomllib
 
+import re as _re
+
 import litellm
 
 
@@ -55,6 +57,8 @@ CONFIG_FILE = "PV_D-A-CH.toml"
 MAP_SOURCES_FILE = "map_sources.toml"
 
 VERBOSE = False
+PROVIDER_KEYS = {}  # provider → [key1, key2, ...]
+KEY_INDEX = {}      # provider → index des aktiven Keys
 
 
 # ─── Aufgabe 5: CLI Filter-Hilfsfunktionen ───────────────────────────
@@ -467,15 +471,31 @@ def analyze_image_vision(image, config, osm_context=None):
         print(f"  [VERBOSE] Bild-Größe: {len(img_b64)} bytes (base64)")
 
     for model in models:
+        # Provider aus Modellname ableiten (z.B. "anthropic/claude-haiku-4-5" → "anthropic")
+        provider = model.split("/")[0] if "/" in model else ""
+
         for attempt in range(vision_cfg.get("max_retries", 3)):
             try:
                 if VERBOSE:
-                    print(f"  [VERBOSE] → {model} (Versuch {attempt+1}/{vision_cfg.get('max_retries', 3)})")
-                response = litellm.completion(
-                    model=model,
-                    messages=messages,
-                    timeout=vision_cfg["request_timeout"],
-                )
+                    key_info = ""
+                    keys = PROVIDER_KEYS.get(provider, [])
+                    if len(keys) > 1:
+                        idx = KEY_INDEX.get(provider, 0)
+                        key_info = f" [key {idx+1}/{len(keys)}]"
+                    print(f"  [VERBOSE] → {model}{key_info} (Versuch {attempt+1}/{vision_cfg.get('max_retries', 3)})")
+
+                # Key-Rotation: aktuellen Key für den Provider mitgeben
+                call_kwargs = {
+                    "model": model,
+                    "messages": messages,
+                    "timeout": vision_cfg["request_timeout"],
+                }
+                keys = PROVIDER_KEYS.get(provider, [])
+                if keys:
+                    idx = KEY_INDEX.get(provider, 0)
+                    call_kwargs["api_key"] = keys[idx]
+
+                response = litellm.completion(**call_kwargs)
                 content = response.choices[0].message.content
                 content = content.strip()
                 if content.startswith("```"):
@@ -494,10 +514,19 @@ def analyze_image_vision(image, config, osm_context=None):
             except json.JSONDecodeError as e:
                 print(f"  ⚠ {model} JSON-Parse-Fehler (Versuch {attempt+1}): {e}")
                 continue
+            except litellm.RateLimitError:
+                keys = PROVIDER_KEYS.get(provider, [])
+                nxt = KEY_INDEX.get(provider, 0) + 1
+                if nxt < len(keys):
+                    KEY_INDEX[provider] = nxt
+                    print(f"  ⚠ Rate limit – rotiert zu {provider} Key {nxt+1}/{len(keys)}")
+                    continue
+                print(f"  ⚠ {model} Rate limit, alle Keys aufgebraucht")
+                break  # nächstes Modell in der Fallback-Kette
             except Exception as e:
                 print(f"  ⚠ {model} fehlgeschlagen (Versuch {attempt+1}): {e}")
                 continue
-        print(f"  ✘ {model} nach {vision_cfg.get('max_retries', 3)} Versuchen aufgegeben")
+        print(f"  ✘ {model} aufgegeben")
 
     return None
 
@@ -819,7 +848,9 @@ def import_osm(engine, plz, country, address_elements, building_ways, config):
                 continue
 
             # OSM-Element-Timestamp (aus meta)
-            osm_el_ts = el.get("timestamp")  # z.B. "2019-07-23T18:29:15Z"
+            # OSM-Timestamp parsen: "2019-07-23T18:29:15Z" → datetime
+            osm_el_ts_raw = el.get("timestamp")
+            osm_el_ts = datetime.fromisoformat(osm_el_ts_raw.replace("Z", "+00:00")).replace(tzinfo=None) if osm_el_ts_raw else None
 
             if VERBOSE:
                 extra_info = " ".join(f"{t}={tags.get(t, '-')}" for t, _ in extra_tags)
@@ -1255,21 +1286,44 @@ app.exitQgis()
 
 
 def load_api_keys():
-    """Lädt API-Keys aus .PV_D-A-CHenv in os.environ für LiteLLM."""
+    """Lädt API-Keys aus .PV_D-A-CHenv in os.environ für LiteLLM.
+    Unterstützt Key-Rotation: ANTHROPIC_API_KEY, ANTHROPIC_API_KEY_2, _3, ..."""
+    global PROVIDER_KEYS, KEY_INDEX
     env = dotenv_values(ENV_FILE)
-    key_names = [
-        "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
-        "GROQ_API_KEY", "MISTRAL_API_KEY", "XAI_API_KEY",
-    ]
+
+    # Alle Keys (inkl. _2, _3, ...) in os.environ laden
     loaded = []
-    for k in key_names:
-        if env.get(k) and k not in os.environ:
-            os.environ[k] = env[k]
-            loaded.append(k)
+    for k, v in env.items():
+        if k.endswith("_API_KEY") or _re.match(r'.+_API_KEY_\d+$', k):
+            if v and k not in os.environ:
+                os.environ[k] = v
+                loaded.append(k)
+
+    # Provider-Keys gruppieren: ANTHROPIC_API_KEY + ANTHROPIC_API_KEY_2 → anthropic: [key1, key2]
+    _env_to_provider = {"gemini": "gemini", "openai": "openai", "anthropic": "anthropic",
+                        "groq": "groq", "mistral": "mistral", "xai": "xai"}
+    buckets = {}
+    for k, v in os.environ.items():
+        if not v:
+            continue
+        m = _re.match(r'^(.+?)_API_KEY(?:_(\d+))?$', k)
+        if not m:
+            continue
+        raw = m.group(1).lower()
+        provider = _env_to_provider.get(raw, raw)
+        idx = int(m.group(2)) if m.group(2) else 0
+        buckets.setdefault(provider, {})[idx] = v
+
+    PROVIDER_KEYS = {p: [v for _, v in sorted(d.items())] for p, d in buckets.items()}
+    KEY_INDEX = {p: 0 for p in PROVIDER_KEYS}
+
     if VERBOSE:
-        present = [k for k in key_names if os.environ.get(k)]
         print(f"  [VERBOSE] API-Keys geladen: {', '.join(loaded) if loaded else 'keine neuen'}")
-        print(f"  [VERBOSE] API-Keys verfügbar: {', '.join(present) if present else 'keine'}")
+        multi = {p: len(ks) for p, ks in PROVIDER_KEYS.items() if len(ks) > 1}
+        if multi:
+            print(f"  [VERBOSE] Key-Rotation aktiv: {multi}")
+        present = [f"{p}({len(ks)})" for p, ks in PROVIDER_KEYS.items()]
+        print(f"  [VERBOSE] Provider: {', '.join(present) if present else 'keine'}")
 
 
 # ─── Datenblatt (savepic) ─────────────────────────────────────────────

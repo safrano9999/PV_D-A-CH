@@ -65,13 +65,13 @@ notes = "Open Data. Jährliche Aktualisierung (~50% der Landesfläche/Jahr)."
 # ─────────────────────────────────────────────
 
 # Bayern
-# [plz.80331]
-# url = "https://geoservices.bayern.de/wms/v2/ogc_dop80_oa?"
-# type = "wms"
-# layer = "by_dop80c"
-# name = "LDBV Bayern DOP 80cm"
-# resolution = "80cm"
-# notes = "Open Data."
+[plz."83*"]
+url = "https://geoservices.bayern.de/od/wms/dop/v1/dop20?"
+type = "wms"
+layer = "by_dop20c"
+name = "LDBV Bayern DOP 20cm"
+resolution = "20cm"
+notes = "Open Data. Kostenlos, ohne Registrierung. Aktualisierung alle 2 Jahre."
 
 # NRW
 # [plz.50667]
