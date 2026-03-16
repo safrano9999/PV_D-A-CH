@@ -15,13 +15,15 @@ include_in_vision = false
 
 [imagery]
 zoom = 19
-bbox_radius_m = 60
+edge = 180            # Kantenlänge des Bildausschnitts in Metern (edge x edge)
 image_size = 768
 tile_request_timeout = 10
 tile_rate_limit = 2
 overlay = true       # Gebäudepolygon + Hausnummer ins Bild zeichnen
 double = true        # Zwei Bilder nebeneinander (overlay links, clean rechts). Nur wenn overlay = true.
 savepic = true       # Bild als Datenblatt speichern (Sat oben, weiße Fläche unten mit allen Daten)
+crop = true          # 1:1 Crop des Gebäudes auf weißer 768x768 Leinwand (braucht Polygon)
+calibration = true   # Sportplatz-Kalibrierbild mitschicken (braucht calibration.py)
 
 [vision]
 model = "anthropic/claude-haiku-4-5"
@@ -34,16 +36,33 @@ store_image_blob = false
 
 system_instruction = """
 Du bist ein Experte für Gebäude- und Dachanalyse anhand von Satellitenbildern.
-Das Bild zeigt einen Ausschnitt von ca. 120x120 Metern (Zoom 19).
 Antworte AUSSCHLIESSLICH im JSON-Format. Kein Markdown, kein Text drumherum, keine Codeblöcke.
 Wenn include_certainty aktiv ist, gib für jedes Feld zusätzlich ein <feldname>_certainty (0.0-1.0) an.
 """
 
+# Prompt-Bausteine mit Platzhaltern (werden vom Skript befüllt)
+[vision.prompts]
+double_image = "Das Bild besteht aus zwei Hälften. Links: Satellitenbild mit dem Zielgebäude rot umrandet und beschriftet. Rechts: dasselbe Gebiet ohne Markierung. Analysiere NUR das markierte Gebäude."
+single_overlay = "Das Zielgebäude ist rot umrandet und beschriftet. Analysiere NUR dieses Gebäude."
+single_clean = "Das Zielgebäude befindet sich in der Bildmitte."
+scale_hint = "Bildausschnitt: {scale}x{scale} Meter bei {img_size}x{img_size} Pixeln."
+calibration_hint = "Das Referenzbild zeigt ein {ref_label} ({ref_dimensions}, {ref_area_sqm} m², {ref_din}). Nutze es zur Maßstab-Einschätzung."
+crop_hint = "Der Crop zeigt {crop_w}x{crop_h} Meter, 1:1 Pixel ohne Skalierung."
+
+[vision.roof_slope_multiplier]
+flat = 1.00
+pultdach = 1.03
+satteldach = 1.15
+satteldach_steil = 1.31
+walmdach = 1.12
+default = 1.10
+
 [vision.questions]
-roof_area_total_sqm = { type = "float", question = "Schätze die Gesamtdachfläche des Gebäudes in Quadratmetern. Nutze die Bildskala (ca. 120m Breite) als Referenz." }
+roof_area_total_sqm = { type = "float", question = "Schätze die Gesamtdachfläche des Gebäudes in Quadratmetern. Nutze die Bildskala als Referenz." }
 roof_area_usable_sqm = { type = "float", question = "Schätze die nutzbare PV-Fläche in Quadratmetern. Abzüge: Hindernisse (Kamine, Dachfenster, Gauben, Antennen), Dachrand (mind. 50cm), verschattete Bereiche, zu steile oder ungünstig ausgerichtete Teilflächen." }
 potential_module_count = { type = "int", question = "Wie viele Standard-PV-Module (1.8m x 1.1m, Mindestabstand 20mm zwischen Modulen, 50cm Abstand zum Dachrand) passen auf die nutzbare Fläche? Berücksichtige die Dachform und -neigung." }
 pv_present = { type = "bool", question = "Ist Photovoltaik (PV) auf dem Dach installiert? Solarthermie ist KEIN PV." }
+roof_type = { type = "string", question = "Welcher Dachtyp: flat, satteldach, pultdach, walmdach, mansarddach, satteldach_steil?" }
 building_type = { type = "string", question = "Welcher dieser Begriffe trifft auf das Objekt zu: Einfamilienhaus, Doppelhaushälfte, Reihenhaus, Mehrfamilienhaus, Wohnblock, Scheune, Stall, Fabrikanlage, Lagerhalle, Werkstatt, Gewerbegebäude, Bürogebäude, Altbau, Neubau, Bungalow, Hochhaus, Kirche, öffentliches Gebäude, Schule, Kindergarten, Sporthalle, Garage, Carport, Gartenhaus, Supermarkt, Tankstelle." }
 dominant_orientation = { type = "string", question = "Hauptausrichtung der größten nutzbaren Dachfläche: N, S, E, W, NE, NW, SE, SW oder flat (bei Flachdach)." }
 shading_score = { type = "float", question = "Verschattungsgrad des Dachs durch umliegende Gebäude, Bäume oder Geländeerhebungen. 0.0 = keine erkennbare Verschattung, 1.0 = Dach komplett im Schatten." }

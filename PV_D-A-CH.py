@@ -216,6 +216,7 @@ def parse_args():
     parser.add_argument("--picsonly", action="store_true", help="Nur Bilder generieren (kein Vision-Call, kein Datenblatt-Text)")
     parser.add_argument("--noosm", action="store_true", help="OSM-Import überspringen, nur vorhandene DB-Daten nutzen")
     parser.add_argument("--verbose", action="store_true", help="Mehr Details ausgeben (SQL-Queries, Filter, Config)")
+    parser.add_argument("--interactive", action="store_true", help="Interaktiver Modus: Kalibrierpunkt wählen, take/skip pro Gebäude")
     return parser.parse_args()
 
 
@@ -389,14 +390,27 @@ def ensure_vision_columns(engine, config):
         elif VERBOSE:
             print("  [VERBOSE] Spalte 'potential_kwp' existiert bereits")
 
+        # Korrigierte Dachflächen-Spalten (Roof Slope Correction)
+        for corr_col in ("roof_area_total_sqm_corrected", "roof_area_usable_sqm_corrected",
+                         "roof_slope_multiplier_used"):
+            if corr_col not in existing_cols:
+                conn.execute(text(f"ALTER TABLE pv_dach ADD COLUMN {corr_col} FLOAT NULL"))
+                print(f"Migration: Spalte '{corr_col}' (FLOAT) hinzugefügt")
+            elif VERBOSE:
+                print(f"  [VERBOSE] Spalte '{corr_col}' existiert bereits")
+
 
 # ─── Aufgabe 1: Config-gesteuerter Prompt ────────────────────────────
 
 
-def build_prompt(config):
-    """Baut System- und User-Prompt dynamisch aus [vision.questions] Config."""
+def build_prompt(config, calibration_info=None, crop_info=None,
+                 main_image_num=1, extra_image_labels=None):
+    """Baut System- und User-Prompt dynamisch aus [vision.questions] und [vision.prompts] Config.
+    main_image_num: Nummer des Hauptbilds (für Referenz im Text).
+    extra_image_labels: Liste von (label_str, nummer) für Extra-Bilder."""
     vision_cfg = config["vision"]
     questions = vision_cfg["questions"]
+    prompts_cfg = vision_cfg.get("prompts", {})
     system_instruction = vision_cfg.get("system_instruction", "")
     include_certainty = vision_cfg.get("include_certainty", False)
 
@@ -414,20 +428,47 @@ def build_prompt(config):
         lines.append("Für JEDEN Key musst du zusätzlich einen <key>_certainty Wert (float 0.0-1.0) angeben, der deine Sicherheit bei der Einschätzung widerspiegelt.")
 
     imagery_cfg = config.get("imagery", {})
-    radius = imagery_cfg.get("bbox_radius_m", 60)
+    edge = imagery_cfg.get("edge", 120)
+    img_size = imagery_cfg.get("image_size", 768)
     do_overlay = imagery_cfg.get("overlay", True)
     do_double = imagery_cfg.get("double", True)
-    scale = radius * 2
 
-    user_prompt = "Analysiere das Satellitenbild und beantworte folgende Fragen:\n\n"
+    user_prompt = f"Bild {main_image_num}: Analysiere das Satellitenbild und beantworte folgende Fragen:\n\n"
 
+    # Bild-Beschreibung aus TOML-Prompts
     if do_overlay and do_double:
-        user_prompt += f"Das Bild besteht aus zwei Hälften. Links: Satellitenbild mit dem Zielgebäude rot umrandet und beschriftet. Rechts: dasselbe Gebiet ohne Markierung. Analysiere NUR das markierte Gebäude. Bildausschnitt pro Hälfte: ca. {scale}x{scale} Meter.\n\n"
+        user_prompt += prompts_cfg.get("double_image",
+            "Das Bild besteht aus zwei Hälften. Links: Satellitenbild mit dem Zielgebäude rot umrandet und beschriftet. Rechts: dasselbe Gebiet ohne Markierung. Analysiere NUR das markierte Gebäude.") + "\n"
     elif do_overlay:
-        user_prompt += f"Das Zielgebäude ist rot umrandet und beschriftet. Analysiere NUR dieses Gebäude. Bildausschnitt: ca. {scale}x{scale} Meter.\n\n"
+        user_prompt += prompts_cfg.get("single_overlay",
+            "Das Zielgebäude ist rot umrandet und beschriftet. Analysiere NUR dieses Gebäude.") + "\n"
     else:
-        user_prompt += f"Das Zielgebäude befindet sich in der Bildmitte. Bildausschnitt: ca. {scale}x{scale} Meter.\n\n"
+        user_prompt += prompts_cfg.get("single_clean",
+            "Das Zielgebäude befindet sich in der Bildmitte.") + "\n"
 
+    # Scale Hint
+    scale_hint = prompts_cfg.get("scale_hint", "Bildausschnitt: {scale}x{scale} Meter bei {img_size}x{img_size} Pixeln.")
+    user_prompt += scale_hint.format(scale=edge, img_size=img_size) + "\n"
+
+    # Extra-Bilder Beschreibungen (Crop, Kalibrierung, etc.)
+    if extra_image_labels:
+        user_prompt += "\n"
+        for label, num in extra_image_labels:
+            user_prompt += f"Bild {num}: {label}\n"
+
+    # Calibration Hint (textuelle Zusatzinfo)
+    if calibration_info:
+        cal_hint = prompts_cfg.get("calibration_hint",
+            "Das Referenzbild zeigt ein {ref_label} ({ref_dimensions}, {ref_area_sqm} m², {ref_din}). Nutze es zur Maßstab-Einschätzung.")
+        user_prompt += cal_hint.format(**calibration_info) + "\n"
+
+    # Crop Hint
+    if crop_info:
+        crop_hint = prompts_cfg.get("crop_hint",
+            "Der Crop zeigt {crop_w}x{crop_h} Meter, 1:1 Pixel ohne Skalierung.")
+        user_prompt += crop_hint.format(**crop_info) + "\n"
+
+    user_prompt += "\n"
     user_prompt += "\n".join(lines)
     user_prompt += "\n\nAntworte als JSON-Objekt mit genau diesen Keys:\n{\n"
     user_prompt += ",\n".join(json_keys)
@@ -436,22 +477,80 @@ def build_prompt(config):
     return system_instruction.strip(), user_prompt
 
 
+# ─── Bild-Nummerierung ───────────────────────────────────────────────
+
+
+def _stamp_number(image, number):
+    """Stempelt eine Nummer oben links ins Bild (weißer Text, schwarzer Hintergrund)."""
+    from PIL import ImageDraw, ImageFont
+
+    img = image.copy()
+    draw = ImageDraw.Draw(img)
+    label = str(number)
+
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 28)
+    except (OSError, IOError):
+        font = ImageFont.load_default()
+
+    bbox = draw.textbbox((0, 0), label, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    pad = 6
+    draw.rectangle([(4, 4), (4 + tw + pad * 2, 4 + th + pad * 2)], fill=(0, 0, 0, 200))
+    draw.text((4 + pad, 4 + pad), label, fill=(255, 255, 255), font=font)
+    return img
+
+
+def _image_to_b64(image):
+    """PIL Image → base64 JPEG string."""
+    buf = io.BytesIO()
+    image.save(buf, format="JPEG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
 # ─── Aufgabe 3: Vision-Analyse mit Config-Keys ───────────────────────
 
 
-def analyze_image_vision(image, config, osm_context=None):
-    """Sendet Bild an LiteLLM Vision-Modell. Gibt geparsten JSON-Dict zurück oder None."""
+def analyze_image_vision(image, config, osm_context=None, extra_images=None,
+                         calibration_info=None, crop_info=None):
+    """Sendet Bild(er) an LiteLLM Vision-Modell. Gibt geparsten JSON-Dict zurück oder None.
+    extra_images: Liste von (PIL.Image, label_str) Tupeln für Kalibrierung/Crop.
+    Jedes Bild bekommt eine fortlaufende Nummer ins Eck gestempelt."""
     vision_cfg = config["vision"]
-    system_prompt, user_prompt = build_prompt(config)
+
+    # Bilder nummerieren: Hauptbild = 1, dann Extra-Bilder fortlaufend
+    num = 1
+    stamped_main = _stamp_number(image, num)
+    num += 1
+
+    stamped_extras = []
+    if extra_images:
+        for extra_img, label in extra_images:
+            stamped_extras.append((_stamp_number(extra_img, num), label, num))
+            num += 1
+
+    # Prompt bauen — mit Bildnummern
+    system_prompt, user_prompt = build_prompt(config, calibration_info=calibration_info,
+                                              crop_info=crop_info,
+                                              main_image_num=1,
+                                              extra_image_labels=[(label, n) for _, label, n in stamped_extras])
 
     if osm_context and config.get("osm", {}).get("include_in_vision", False):
         ctx_lines = [f"  {k}: {v}" for k, v in osm_context.items() if v]
         if ctx_lines:
             user_prompt += "\n\nBekannte OSM-Daten zu diesem Gebäude:\n" + "\n".join(ctx_lines)
 
-    buffer = io.BytesIO()
-    image.save(buffer, format="JPEG")
-    img_b64 = base64.b64encode(buffer.getvalue()).decode()
+    # Content-Parts: Text + nummerierte Bilder
+    img_b64 = _image_to_b64(stamped_main)
+    content_parts = [
+        {"type": "text", "text": user_prompt},
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
+    ]
+
+    for stamped_img, label, n in stamped_extras:
+        b64 = _image_to_b64(stamped_img)
+        content_parts.append({"type": "text", "text": f"Bild {n}: {label}"})
+        content_parts.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
 
     models = [vision_cfg["model"]] + vision_cfg.get("fallback_models", [])
     messages = []
@@ -459,10 +558,7 @@ def analyze_image_vision(image, config, osm_context=None):
         messages.append({"role": "system", "content": system_prompt})
     messages.append({
         "role": "user",
-        "content": [
-            {"type": "text", "text": user_prompt},
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"}},
-        ],
+        "content": content_parts,
     })
 
     if VERBOSE:
@@ -557,6 +653,13 @@ def write_vision_result(engine, address_id, plz, country, result, config, store_
     if "potential_kwp" in result:
         set_parts.append("potential_kwp = :potential_kwp")
         params["potential_kwp"] = result["potential_kwp"]
+
+    # Korrigierte Dachflächen (Roof Slope Correction)
+    for corr_col in ("roof_area_total_sqm_corrected", "roof_area_usable_sqm_corrected",
+                     "roof_slope_multiplier_used"):
+        if corr_col in result:
+            set_parts.append(f"{corr_col} = :{corr_col}")
+            params[corr_col] = result[corr_col]
 
     set_parts.append("vision_timestamp = NOW()")
     set_parts.append("imagery_timestamp = NOW()")
@@ -964,6 +1067,356 @@ def export_csv(engine, args=None, plz=None, country=None):
     print(f"{len(rows)} Zeilen exportiert → {filename}")
 
 
+# ─── Koordinaten-Parser ──────────────────────────────────────────────
+
+
+def _parse_coordinates(raw):
+    """Parst Koordinaten-String mit optionalen N/S/E/W Suffixen.
+    Akzeptiert: '47.9407', '47.9407N', '47.9407 N', '12.6985E'."""
+    s = raw.strip().upper()
+    negate = False
+    if s.endswith(("S", "W")):
+        negate = True
+        s = s[:-1].strip()
+    elif s.endswith(("N", "E")):
+        s = s[:-1].strip()
+    val = float(s)
+    return -val if negate else val
+
+
+# ─── Imagery Validation ─────────────────────────────────────────────
+
+
+def validate_imagery_config(imagery_cfg):
+    """Prüft imagery-Config: edge muss vorhanden sein, overlay/double konsistent."""
+    edge = imagery_cfg.get("edge")
+    if edge is None:
+        print("WARNUNG: [imagery].edge fehlt, verwende Default 120m")
+    if imagery_cfg.get("double", False) and not imagery_cfg.get("overlay", False):
+        print("WARNUNG: double=true ohne overlay=true hat keinen Effekt")
+
+
+# ─── Roof Slope Correction ──────────────────────────────────────────
+
+
+def apply_roof_slope_correction(result, config):
+    """Wendet Dachneigung-Multiplikator auf Flächenwerte an.
+    Liest roof_type aus result, Multiplikator aus [vision.roof_slope_multiplier]."""
+    multipliers = config.get("vision", {}).get("roof_slope_multiplier", {})
+    if not multipliers:
+        return result
+
+    roof_type = result.get("roof_type", "")
+    if not roof_type:
+        return result
+
+    mult = multipliers.get(roof_type, multipliers.get("default", 1.0))
+
+    # Korrigierte Werte berechnen
+    for key in ("roof_area_total_sqm", "roof_area_usable_sqm"):
+        val = result.get(key)
+        if val is not None:
+            result[f"{key}_corrected"] = round(float(val) * mult, 2)
+
+    result["roof_slope_multiplier_used"] = mult
+    return result
+
+
+# ─── Calibration ────────────────────────────────────────────────────
+
+
+CALIBRATION_FILE = "calibration.toml"
+
+
+def _load_calibration():
+    """Lädt calibration.toml, gibt dict zurück oder leeres dict."""
+    if not Path(CALIBRATION_FILE).exists():
+        return {}
+    with open(CALIBRATION_FILE, "rb") as f:
+        return tomllib.load(f)
+
+
+def _save_calibration(data):
+    """Speichert calibration.toml."""
+    lines = ["# calibration.toml – Kalibrierpunkte für PV D-A-CH\n"]
+    for key, entry in data.items():
+        lines.append(f'["{key}"]')
+        for k, v in entry.items():
+            if isinstance(v, str):
+                lines.append(f'{k} = "{v}"')
+            elif isinstance(v, float):
+                lines.append(f"{k} = {v}")
+            elif isinstance(v, int):
+                lines.append(f"{k} = {v}")
+        lines.append("")
+    with open(CALIBRATION_FILE, "w") as f:
+        f.write("\n".join(lines))
+
+
+def _fetch_calibration_at(lat, lon, source_cfg, imagery_cfg):
+    """Holt Sat-Bild an gegebenen Koordinaten (für Kalibrierung)."""
+    if source_cfg["type"] == "wms":
+        return fetch_image_wms_clean(lat, lon, source_cfg, imagery_cfg)
+    else:
+        return fetch_image_direct_clean(lat, lon, source_cfg, imagery_cfg)
+
+
+def _plz_to_center(engine, plz, country):
+    """Holt Mittelpunkt einer PLZ aus DB (avg lat/lon)."""
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            "SELECT AVG(lat), AVG(lon) FROM pv_dach WHERE plz = :plz AND country = :country"
+        ), {"plz": plz, "country": country}).fetchone()
+    if row and row[0] is not None:
+        return float(row[0]), float(row[1])
+    return None, None
+
+
+def _calibration_filename(plz, source_name, edge):
+    """Erzeugt eindeutigen Dateinamen für Kalibrierbild."""
+    safe_name = source_name.replace(" ", "_").replace("/", "_").lower()
+    return f"{plz}_{safe_name}_edge{edge}.jpg"
+
+
+def load_calibration_image(lat, lon, plz, source_cfg, imagery_cfg):
+    """Lädt Kalibrierbild von Datei. Prüft edge- und Karten-Match.
+    Returns (image, info_dict) oder (None, None)."""
+    cal = _load_calibration()
+    entry = cal.get(plz)
+    if not entry:
+        return None, None
+
+    current_edge = imagery_cfg.get("edge", 120)
+    current_source = source_cfg.get("name", "unknown")
+    stored_edge = entry.get("edge")
+    stored_source = entry.get("source_name", "")
+
+    # Edge-Check
+    if stored_edge is not None and stored_edge != current_edge:
+        print(f"  Kalibrierpunkt für PLZ {plz} hat edge={stored_edge}, aktuell edge={current_edge} — neu kalibrieren nötig.")
+        return None, None
+
+    # Karten-Check
+    if stored_source and stored_source != current_source:
+        print(f"  Kalibrierpunkt für PLZ {plz} nutzt Karte '{stored_source}', aktuell '{current_source}' — neu kalibrieren nötig.")
+        return None, None
+
+    # Bild von Datei laden
+    image_path = entry.get("image_path", "")
+    if image_path and Path(image_path).exists():
+        image = Image.open(image_path)
+        if VERBOSE:
+            print(f"  [VERBOSE] Kalibrierbild geladen: {image_path}")
+    else:
+        # Fallback: neu fetchen
+        cal_lat = entry["lat"]
+        cal_lon = entry["lon"]
+        image = _fetch_calibration_at(cal_lat, cal_lon, source_cfg, imagery_cfg)
+        if VERBOSE:
+            print(f"  [VERBOSE] Kalibrierbild neu geladen (Datei nicht gefunden: {image_path})")
+
+    info = {
+        "ref_label": entry.get("label", "Referenzobjekt"),
+        "ref_dimensions": entry.get("dimensions", ""),
+        "ref_area_sqm": entry.get("area_sqm", ""),
+        "ref_din": entry.get("din", ""),
+        "prompt_text": entry.get("prompt_text", ""),
+    }
+    return image, info
+
+
+def _overpass_sportplatz(lat, lon, radius=2000):
+    """Sucht Sportplätze via Overpass im Umkreis. Gibt Liste von (name, lat, lon) zurück."""
+    query = f"""[out:json][timeout:10];
+(
+  way["leisure"="pitch"]["sport"="soccer"](around:{radius},{lat},{lon});
+);
+out center;"""
+    try:
+        resp = requests.post(OVERPASS_URL, data={"data": query}, timeout=15)
+        resp.raise_for_status()
+        results = []
+        for el in resp.json().get("elements", []):
+            name = el.get("tags", {}).get("name", "Sportplatz")
+            c = el.get("center", {})
+            if c:
+                results.append((name, c["lat"], c["lon"]))
+        return results
+    except Exception:
+        return []
+
+
+def interactive_calibration(engine, plz, country, source_cfg, imagery_cfg):
+    """Interaktive Kalibrierung: User wählt Referenzpunkt.
+    Overpass-Suche ist nur ein Tipp — User gibt immer selbst Koordinaten ein."""
+    current_edge = imagery_cfg.get("edge", 120)
+    source_name = source_cfg.get("name", "unknown")
+
+    # Vorhandenen Kalibrierpunkt prüfen
+    cal = _load_calibration()
+    if plz in cal:
+        entry = cal[plz]
+        stored_edge = entry.get("edge")
+        stored_source = entry.get("source_name", "")
+        if stored_edge == current_edge and stored_source == source_name:
+            print(f"  Kalibrierpunkt für PLZ {plz} vorhanden (edge={stored_edge}m, Karte={stored_source}).")
+            return
+        else:
+            reasons = []
+            if stored_edge != current_edge:
+                reasons.append(f"edge={stored_edge}→{current_edge}")
+            if stored_source != source_name:
+                reasons.append(f"Karte={stored_source}→{source_name}")
+            print(f"  Kalibrierpunkt für PLZ {plz} veraltet ({', '.join(reasons)}) — neu kalibrieren.")
+
+    print(f"\n  Kalibrierpunkt wählen (innerhalb von {current_edge}x{current_edge}m, z.B. Fussballplatz)")
+    print(f"  Karte: {source_name}")
+
+    # PLZ-Center für Overpass-Suche
+    center_lat, center_lon = _plz_to_center(engine, plz, country)
+    if center_lat:
+        pitches = _overpass_sportplatz(center_lat, center_lon)
+        if pitches:
+            print(f"  Tipp: Sportplatz in der Nähe: {pitches[0][0]} ({pitches[0][1]:.5f}, {pitches[0][2]:.5f})")
+
+    while True:
+        try:
+            raw = input("  Koordinaten eingeben (z.B. 47.9407,12.6985) oder [s] skip: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\n  Kalibrierung abgebrochen.")
+            return
+
+        if raw.lower() == "s":
+            print("  Kalibrierung übersprungen.")
+            return
+
+        try:
+            parts = raw.replace(";", ",").split(",")
+            cal_lat = _parse_coordinates(parts[0])
+            cal_lon = _parse_coordinates(parts[1])
+        except (ValueError, IndexError):
+            print("  Ungültige Eingabe. Format: 47.9407,12.6985")
+            continue
+
+        # Bild holen und anzeigen
+        print(f"  Lade Bild bei {cal_lat:.5f}, {cal_lon:.5f} …")
+        try:
+            image = _fetch_calibration_at(cal_lat, cal_lon, source_cfg, imagery_cfg)
+            image.show()
+        except Exception as e:
+            print(f"  Fehler beim Laden: {e}")
+            continue
+
+        choice = input("  [ok] übernehmen | [k] Koordinaten korrigieren | [s] skip: ").strip().lower()
+        if choice == "ok":
+            label = input("  Label (z.B. Fussballplatz Waging): ").strip() or "Referenzobjekt"
+            dimensions = input("  Dimensionen (z.B. 100x65m): ").strip()
+            area_str = input("  Fläche in m² (z.B. 6500): ").strip()
+            din = input("  DIN/Norm (z.B. FIFA Regelspielfeld): ").strip()
+            print("  Prompt-Text für dieses Kalibrierbild (wird an die Vision geschickt):")
+            prompt_text = input("  > ").strip()
+
+            area_sqm = float(area_str) if area_str else 0.0
+
+            # Bild speichern
+            cal_dir = Path("calibration")
+            cal_dir.mkdir(exist_ok=True)
+            filename = _calibration_filename(plz, source_name, current_edge)
+            image_path = str(cal_dir / filename)
+            image.save(image_path, "JPEG", quality=95)
+            print(f"  Kalibrierbild gespeichert: {image_path}")
+
+            cal[plz] = {
+                "lat": cal_lat,
+                "lon": cal_lon,
+                "edge": current_edge,
+                "source_name": source_name,
+                "image_path": image_path,
+                "label": label,
+                "dimensions": dimensions,
+                "area_sqm": area_sqm,
+                "din": din,
+                "prompt_text": prompt_text,
+            }
+            _save_calibration(cal)
+            print(f"  Kalibrierpunkt gespeichert: {label} (edge={current_edge}m, Karte={source_name})")
+            return
+        elif choice == "s":
+            print("  Kalibrierung übersprungen.")
+            return
+        # choice == "k" oder alles andere → nächste Runde
+
+
+# ─── Interactive Take/Skip ──────────────────────────────────────────
+
+
+def interactive_take(image, datasheet_path):
+    """Zeigt Datenblatt und fragt take/skip.
+    Returns True (take) oder False (skip)."""
+    # Datenblatt anzeigen
+    try:
+        ds = Image.open(datasheet_path)
+        ds.show()
+    except Exception:
+        image.show()
+
+    while True:
+        choice = input("  [t] take (in DB schreiben) | [s] skip: ").strip().lower()
+        if choice == "t":
+            return True
+        elif choice == "s":
+            return False
+
+
+# ─── Crop Building ──────────────────────────────────────────────────
+
+
+def crop_building(clean_image, geometry_wkt, lat, lon, imagery_cfg):
+    """Erstellt 1:1 Crop des Gebäudes auf weißer Leinwand. NICHT skalieren.
+    Returns (crop_image, crop_info_dict) oder (None, None) wenn kein Polygon."""
+    if not geometry_wkt:
+        return None, None
+
+    img_size = imagery_cfg["image_size"]
+    radius_m = imagery_cfg.get("edge", 120) / 2
+
+    # Pixel-Koordinaten des Polygons berechnen
+    points = wkt_to_pixel_coords(geometry_wkt, lat, lon, radius_m, img_size)
+    if not points:
+        return None, None
+
+    # Bounding Box mit großzügigem Padding
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    padding_px = 30
+    x_min = max(0, min(xs) - padding_px)
+    y_min = max(0, min(ys) - padding_px)
+    x_max = min(img_size, max(xs) + padding_px)
+    y_max = min(img_size, max(ys) + padding_px)
+
+    # Crop ausschneiden (1:1, kein Resize)
+    crop_region = clean_image.crop((x_min, y_min, x_max, y_max))
+    crop_w, crop_h = crop_region.size
+
+    # Auf weiße 768x768 Leinwand setzen, mittig
+    canvas = Image.new("RGB", (img_size, img_size), (255, 255, 255))
+    paste_x = (img_size - crop_w) // 2
+    paste_y = (img_size - crop_h) // 2
+    canvas.paste(crop_region, (paste_x, paste_y))
+
+    # Meter pro Pixel berechnen (aus edge)
+    edge = imagery_cfg.get("edge", 120)
+    m_per_px = edge / img_size
+    crop_m_w = round(crop_w * m_per_px, 1)
+    crop_m_h = round(crop_h * m_per_px, 1)
+
+    crop_info = {
+        "crop_w": crop_m_w,
+        "crop_h": crop_m_h,
+    }
+    return canvas, crop_info
+
+
 # ─── Image Fetching ──────────────────────────────────────────────────
 
 
@@ -1060,7 +1513,7 @@ def compose_image(clean_image, geometry_wkt, housenumber, lat, lon, imagery_cfg)
     """Erstellt Bild je nach overlay/double Config."""
     do_overlay = imagery_cfg.get("overlay", True)
     do_double = imagery_cfg.get("double", True)
-    radius_m = imagery_cfg["bbox_radius_m"]
+    radius_m = imagery_cfg.get("edge", 120) / 2
 
     if not do_overlay:
         return clean_image
@@ -1114,7 +1567,8 @@ def fetch_image_wms(lat, lon, source_cfg, imagery_cfg, geometry_wkt=None, housen
     """WMS GetMap Request mit BBox um lat/lon."""
     from owslib.wms import WebMapService
 
-    radius_deg = imagery_cfg["bbox_radius_m"] / 111320.0
+    radius_m = imagery_cfg.get("edge", 120) / 2
+    radius_deg = radius_m / 111320.0
     bbox = (lon - radius_deg, lat - radius_deg, lon + radius_deg, lat + radius_deg)
 
     if VERBOSE:
@@ -1138,9 +1592,64 @@ def fetch_image_wms(lat, lon, source_cfg, imagery_cfg, geometry_wkt=None, housen
     return compose_image(clean, geometry_wkt, housenumber, lat, lon, imagery_cfg)
 
 
+def fetch_image_wms_clean(lat, lon, source_cfg, imagery_cfg):
+    """WMS GetMap Request – gibt sauberes Bild ohne Overlay zurück."""
+    from owslib.wms import WebMapService
+
+    radius_m = imagery_cfg.get("edge", 120) / 2
+    radius_deg = radius_m / 111320.0
+    bbox = (lon - radius_deg, lat - radius_deg, lon + radius_deg, lat + radius_deg)
+
+    if VERBOSE:
+        print(f"  [VERBOSE] WMS clean: {source_cfg['url'][:100]}")
+        print(f"  [VERBOSE] BBox: {bbox}")
+
+    wms = WebMapService(source_cfg["url"], version="1.3.0")
+    layer = source_cfg.get("layer") or list(wms.contents.keys())[0]
+
+    response = wms.getmap(
+        layers=[layer],
+        srs="EPSG:4326",
+        bbox=bbox,
+        size=(imagery_cfg["image_size"], imagery_cfg["image_size"]),
+        format="image/jpeg",
+        timeout=imagery_cfg["tile_request_timeout"],
+    )
+    return Image.open(io.BytesIO(response.read()))
+
+
+def fetch_image_direct_clean(lat, lon, source_cfg, imagery_cfg):
+    """Lädt sauberes Bild (ohne Overlay) als 3x3 Tile-Grid (XYZ) oder per WMS."""
+    if source_cfg["type"] == "wms":
+        return fetch_image_wms_clean(lat, lon, source_cfg, imagery_cfg)
+
+    zoom = imagery_cfg["zoom"]
+    cx, cy = latlon_to_tile(lat, lon, zoom)
+    url_template = source_cfg["url"]
+
+    tile_size = 256
+    grid = 3
+    combined = Image.new("RGB", (tile_size * grid, tile_size * grid))
+
+    if VERBOSE:
+        print(f"  [VERBOSE] Tile-Grid 3x3 clean um ({cx},{cy}) bei zoom={zoom}")
+
+    for dy in range(-1, 2):
+        for dx in range(-1, 2):
+            tx, ty = cx + dx, cy + dy
+            url = url_template.format(z=zoom, x=tx, y=ty)
+            resp = requests.get(url, timeout=imagery_cfg["tile_request_timeout"])
+            resp.raise_for_status()
+            tile = Image.open(io.BytesIO(resp.content))
+            combined.paste(tile, ((dx + 1) * tile_size, (dy + 1) * tile_size))
+            time.sleep(1.0 / imagery_cfg.get("tile_rate_limit", 2))
+
+    return combined.resize((imagery_cfg["image_size"], imagery_cfg["image_size"]))
+
+
 def fetch_image_qgis(lat, lon, source_cfg, imagery_cfg, output_path, geometry_wkt=None, housenumber=None):
     """Führt PyQGIS-Script im Container aus. Rendert zwei Bilder (clean + overlay) nebeneinander."""
-    radius = imagery_cfg["bbox_radius_m"]
+    radius = imagery_cfg.get("edge", 120) / 2
     size = imagery_cfg["image_size"]
     url = source_cfg["url"]
     layer_name = source_cfg.get("layer", "")
@@ -1389,7 +1898,7 @@ def save_datasheet(image, plz, street, housenumber, osm_context, vision_result, 
 
     # Metadaten
     raw_lines.append(("spacer", ""))
-    raw_lines.append(("meta", f"Bildausschnitt: {imagery_cfg.get('bbox_radius_m', 60) * 2}x{imagery_cfg.get('bbox_radius_m', 60) * 2}m | Zoom: {imagery_cfg.get('zoom', 19)} | Modell: {config['vision']['model']}"))
+    raw_lines.append(("meta", f"Bildausschnitt: {imagery_cfg.get('edge', 120)}x{imagery_cfg.get('edge', 120)}m | Zoom: {imagery_cfg.get('zoom', 19)} | Modell: {config['vision']['model']}"))
 
     # ─── Font-Größen ───
     padding = 15
@@ -1503,11 +2012,14 @@ def save_datasheet(image, plz, street, housenumber, osm_context, vision_result, 
 
 def run_vision_pipeline(engine, args, config):
     """Vision-Pipeline: Bild holen → analysieren → DB-Writeback."""
+    interactive = getattr(args, "interactive", False)
     if not args.picsonly:
         load_api_keys()
     imagery_cfg = config["imagery"]
     vision_cfg = config["vision"]
     store_blob = vision_cfg.get("store_image_blob", False) or args.yard
+
+    validate_imagery_config(imagery_cfg)
 
     # Bestimme Source
     source_mode = args.source
@@ -1519,6 +2031,25 @@ def run_vision_pipeline(engine, args, config):
     first_plz = args.plz.split(",")[0].strip().replace("*", "") if args.plz else ""
     source_cfg = get_map_source(first_plz, args.country)
     print(f"Kartenquelle: {source_cfg['name']} ({source_cfg['type']})")
+
+    # Interaktiv: Kalibrierung vor der Schleife
+    calibration_image = None
+    calibration_info = None
+    do_calibration = imagery_cfg.get("calibration", False)
+
+    if do_calibration and interactive:
+        interactive_calibration(engine, first_plz, args.country, source_cfg, imagery_cfg)
+
+    if do_calibration:
+        center_lat, center_lon = _plz_to_center(engine, first_plz, args.country)
+        if center_lat:
+            calibration_image, calibration_info = load_calibration_image(
+                center_lat, center_lon, first_plz, source_cfg, imagery_cfg)
+            if calibration_image:
+                print(f"Kalibrierbild geladen: {calibration_info.get('ref_label', '?')}")
+            elif interactive:
+                # Edge mismatch oder kein Kalibrierpunkt → Kalibrierung wurde schon angeboten
+                pass
 
     # Hole Adressen mit allen Filtern
     filter_clause, filter_params = build_filter_clause(args)
@@ -1544,9 +2075,16 @@ def run_vision_pipeline(engine, args, config):
         status_clause = "status IN (0, 1)"
         mode_label = None
 
+    if interactive:
+        mode_label = (mode_label + " INTERACTIVE") if mode_label else "INTERACTIVE"
+
+    # Sortierung: alphabetisch nach Straße + Hausnummer
+    order_clause = "ORDER BY street, CAST(housenumber AS UNSIGNED), housenumber"
+
     query_sql = f"""SELECT address_id, plz, country, street, housenumber, city, lat, lon, geometry{extra_cols}
             FROM pv_dach
             WHERE {status_clause} AND {filter_clause}
+            {order_clause}
             {limit_clause}"""
 
     if VERBOSE:
@@ -1568,7 +2106,7 @@ def run_vision_pipeline(engine, args, config):
         return
 
     total = len(rows)
-    fertig, fehler = 0, 0
+    fertig, fehler, skipped = 0, 0, 0
     mode_info = f" [{mode_label}]" if mode_label else ""
     print(f"{total} Adressen zu verarbeiten{f' (LIMIT {limit})' if limit else ''}{mode_info}…\n")
 
@@ -1623,17 +2161,65 @@ def run_vision_pipeline(engine, args, config):
                 fertig += 1
                 continue
 
+            # Crop (wenn konfiguriert und Polygon vorhanden)
+            crop_image = None
+            crop_info = None
+            if imagery_cfg.get("crop", False) and geometry_wkt:
+                # Clean image für Crop holen
+                if source_mode == "qgis":
+                    clean_for_crop = image  # QGIS liefert combined, Crop nutzt das Hauptbild
+                else:
+                    clean_for_crop = fetch_image_direct_clean(lat_f, lon_f, addr_source_cfg, imagery_cfg)
+                crop_image, crop_info = crop_building(clean_for_crop, geometry_wkt, lat_f, lon_f, imagery_cfg)
+                if crop_image and VERBOSE:
+                    print(f"  [VERBOSE] Crop: {crop_info['crop_w']}x{crop_info['crop_h']}m")
+
+            # Extra-Bilder für Vision zusammenstellen
+            extra_images = []
+            if calibration_image and calibration_info:
+                cal_label = calibration_info.get("prompt_text") or f"Referenzbild: {calibration_info.get('ref_label', 'Kalibrierung')}"
+                extra_images.append((calibration_image, cal_label))
+            if crop_image:
+                extra_images.append((crop_image, "Gebäude-Crop (1:1, nicht skaliert):"))
+
             # Vision-Analyse
             if VERBOSE:
-                print(f"  [VERBOSE] Vision-Call: model={config['vision']['model']}")
-            result = analyze_image_vision(image, config, osm_context=osm_context)
+                print(f"  [VERBOSE] Vision-Call: model={config['vision']['model']}, images={1 + len(extra_images)}")
+            result = analyze_image_vision(image, config, osm_context=osm_context,
+                                          extra_images=extra_images if extra_images else None,
+                                          calibration_info=calibration_info,
+                                          crop_info=crop_info)
             if result is None:
                 print(f"  ✘ Vision-Analyse fehlgeschlagen")
                 fehler += 1
                 continue
 
+            # Roof Slope Correction
+            result = apply_roof_slope_correction(result, config)
+
             if VERBOSE:
                 print(f"  [VERBOSE] Vision-Ergebnis: {json.dumps(result, ensure_ascii=False, indent=2)}")
+
+            # Datenblatt speichern (immer bei interactive, sonst nach Config)
+            datasheet_path = None
+            if interactive or imagery_cfg.get("savepic", False):
+                save_datasheet(image, row_plz, street, housenumber, osm_context, result, config)
+                safe_street = street.replace(" ", "_").replace("/", "_")
+                safe_hn = housenumber.replace("/", "_")
+                datasheet_path = Path("output") / f"{row_plz}_{safe_street}_{safe_hn}.jpg"
+
+            # Interactive: Datenblatt anzeigen, take/skip
+            if interactive:
+                if datasheet_path and datasheet_path.exists():
+                    take = interactive_take(image, str(datasheet_path))
+                else:
+                    image.show()
+                    take = interactive_take(image, None)
+
+                if not take:
+                    print(f"  ⏭ Übersprungen")
+                    skipped += 1
+                    continue
 
             # DB-Writeback
             write_vision_result(engine, address_id, row_plz, row_country, result, config,
@@ -1641,13 +2227,11 @@ def run_vision_pipeline(engine, args, config):
             if VERBOSE:
                 print(f"  [VERBOSE] DB-Update: address_id={address_id}, status=2, blob={'ja' if store_blob else 'nein'}")
 
-            # Datenblatt speichern
-            if imagery_cfg.get("savepic", False):
-                save_datasheet(image, row_plz, street, housenumber, osm_context, result, config)
-
             pv_info = "PV vorhanden" if result.get("pv_present") else "Kein PV"
             kwp = result.get("potential_kwp", "?")
-            print(f"  ✔ {pv_info}, potential_kwp={kwp} kWp, shading={result.get('shading_score')}")
+            mult = result.get("roof_slope_multiplier_used")
+            mult_info = f", slope_mult={mult}" if mult and mult != 1.0 else ""
+            print(f"  ✔ {pv_info}, potential_kwp={kwp} kWp, shading={result.get('shading_score')}{mult_info}")
             fertig += 1
 
         except Exception as e:
@@ -1661,7 +2245,8 @@ def run_vision_pipeline(engine, args, config):
             WHERE status IN (0, 1) AND {filter_clause}
         """), filter_params).scalar()
 
-    print(f"\n{fertig} fertig, {fehler} Fehler. Verbleibend: {remaining} offen.")
+    skip_info = f", {skipped} übersprungen" if skipped else ""
+    print(f"\n{fertig} fertig, {fehler} Fehler{skip_info}. Verbleibend: {remaining} offen.")
 
 
 # ─── main() ──────────────────────────────────────────────────────────
@@ -1696,7 +2281,7 @@ def main():
         print(f"[VERBOSE] Vision questions: {', '.join(config['vision']['questions'].keys())}")
         print(f"[VERBOSE] include_certainty: {config['vision'].get('include_certainty', False)}")
         print(f"[VERBOSE] store_image_blob: {config['vision'].get('store_image_blob', False)}")
-        print(f"[VERBOSE] Imagery: zoom={config['imagery']['zoom']}, bbox={config['imagery']['bbox_radius_m']}m, size={config['imagery']['image_size']}px")
+        print(f"[VERBOSE] Imagery: zoom={config['imagery']['zoom']}, edge={config['imagery'].get('edge', 120)}m, size={config['imagery']['image_size']}px")
         print(f"[VERBOSE] Map-Sources: {MAP_SOURCES_FILE}")
     ensure_osm_columns(engine, config)
     ensure_vision_columns(engine, config)

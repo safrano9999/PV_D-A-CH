@@ -72,6 +72,10 @@ layer = "by_dop20c"
 name = "LDBV Bayern DOP 20cm"
 resolution = "20cm"
 notes = "Open Data. Kostenlos, ohne Registrierung. Aktualisierung alle 2 Jahre."
+# Kalibrierungsbilder (via --interactive gesammelt, Bilder in maps/)
+# calibration = [
+#   { image = "47.9407_12.6985.jpg", lat = 47.9407418, lon = 12.6984699, text = "Standardfußballfeld 105 x 68m (DIN 68035/FIFA). Vereinsheim mit PV-Modulen ebenfalls sichtbar" },
+# ]
 
 # NRW
 # [plz.50667]
