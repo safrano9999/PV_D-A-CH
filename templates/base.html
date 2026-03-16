@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PV D-A-CH{% block title_extra %}{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <nav>
+    <a href="/" class="logo">PV D-A-CH</a>
+    <a href="/osm" {% if active == 'osm' %}class="active"{% endif %}>OSM</a>
+    <a href="/generate" {% if active == 'generate' %}class="active"{% endif %} id="nav-generate">Generate</a>
+    <a href="/view" {% if active == 'view' %}class="active"{% endif %}>View / Export</a>
+    <a href="/vision" {% if active == 'vision' %}class="active"{% endif %} id="nav-vision">Vision</a>
+  </nav>
+  <div class="container">
+    {% block content %}{% endblock %}
+  </div>
+
+  <!-- Verbose Panel (global, alle Seiten) -->
+  <div class="container">
+    <div class="verbose-wrap">
+      <div class="verbose-toggle" onclick="toggleVerbose()">
+        <label class="switch" style="pointer-events:none;">
+          <input type="checkbox" id="verbose-switch">
+          <span class="slider"></span>
+        </label>
+        <h2 style="font-size:0.85rem; color:var(--accent2); text-transform:uppercase; letter-spacing:0.05em;">Session Log</h2>
+      </div>
+      <div class="verbose-body" id="verbose-body">
+        <div style="display:flex; justify-content:flex-end; margin-bottom:0.25rem;">
+          <button class="btn btn-sm btn-secondary" onclick="copyLog()">Kopieren</button>
+        </div>
+        <div class="verbose-panel" id="session-log">Bereit.</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  function toggleVerbose() {
+    const sw = document.getElementById('verbose-switch');
+    const body = document.getElementById('verbose-body');
+    sw.checked = !sw.checked;
+    body.classList.toggle('open', sw.checked);
+  }
+  function appendLog(msg) {
+    const el = document.getElementById('session-log');
+    el.textContent += msg + '\n';
+    el.scrollTop = el.scrollHeight;
+  }
+  function copyLog() {
+    navigator.clipboard.writeText(document.getElementById('session-log').textContent);
+  }
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

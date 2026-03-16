@@ -9,10 +9,229 @@ import time
 from pathlib import Path
 
 import requests
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import text
 
 import shared
+
+
+# ─── Klasse Rafael ────────────────────────────────────────────────────
+
+class Rafael:
+    """Sammelt Bildelemente einer Adresse, baut Grid, Prompt, rendert Ergebnisse."""
+
+    GRID_BORDER = 16
+
+    def __init__(self, tile_size=768):
+        self.tile_size = tile_size
+        self.panels = []  # list of {"num": int, "image": PIL.Image, "label": str, "is_quarter": bool}
+        self._counter = 0
+        self._quarter_max = tile_size // 2 - self.GRID_BORDER
+
+    def add(self, image, label):
+        """Fügt ein Bildelement hinzu. Nummer wird automatisch vergeben.
+        is_quarter wird anhand der Bildgröße bestimmt."""
+        self._counter += 1
+        w, h = image.size
+        is_quarter = w <= self._quarter_max and h <= self._quarter_max
+        self.panels.append({
+            "num": self._counter,
+            "image": image,
+            "label": label,
+            "is_quarter": is_quarter,
+        })
+        return self._counter, is_quarter
+
+    def prompt_text(self):
+        """Erzeugt den Erklärungstext für den Vision-Call."""
+        lines = []
+        for p in self.panels:
+            lines.append(f"Bild {p['num']}: {p['label']}")
+        return "\n".join(lines)
+
+    def compose(self):
+        """Baut das große Grid-Bild. Fulls = ganze Kachel, Quarters = 4er-Gruppen.
+        Nummer wird auf jedes Bild geschrieben. Returns PIL.Image."""
+        fulls = [p for p in self.panels if not p["is_quarter"]]
+        quarters = [p for p in self.panels if p["is_quarter"]]
+
+        # Quarters in 4er-Gruppen → jeweils eine Full-Kachel
+        quarter_tiles = []
+        for i in range(0, len(quarters), 4):
+            batch = quarters[i:i+4]
+            quarter_tiles.append(self._compose_quarter_tile(batch))
+
+        all_tiles = []
+        # Fulls: Nummer draufschreiben, auf tile_size bringen
+        for p in fulls:
+            tile = self._stamp_number(p["image"].copy(), p["num"])
+            all_tiles.append(tile)
+        all_tiles.extend(quarter_tiles)
+
+        if not all_tiles:
+            return None
+
+        n = len(all_tiles)
+        cols, rows = self._calc_layout(n)
+
+        grid_w = cols * self.tile_size
+        grid_h = rows * self.tile_size
+        grid = Image.new("RGB", (grid_w, grid_h), (255, 255, 255))
+
+        for idx, tile in enumerate(all_tiles):
+            col = idx % cols
+            row = idx // cols
+            # Tile mittig in Kachel platzieren (falls kleiner als tile_size)
+            tw, th = tile.size
+            x = col * self.tile_size + (self.tile_size - tw) // 2
+            y = row * self.tile_size + (self.tile_size - th) // 2
+            grid.paste(tile, (x, y))
+
+        return grid
+
+    def render_results(self, grid_img, results, questions=None):
+        """Rendert Antworten + Legende unter das Grid-Bild. Returns neues PIL.Image."""
+        font, font_bold, font_small = self._get_fonts()
+        img_w = grid_img.size[0]
+        line_h = 22
+        padding = 14
+
+        # Antworten-Block
+        answer_lines = []
+        if results:
+            for key, val in results.items():
+                if key.endswith("_certainty"):
+                    continue
+                cert = results.get(f"{key}_certainty")
+                cert_str = f"  (certainty: {cert})" if cert is not None else ""
+                answer_lines.append(f"{key}: {val}{cert_str}")
+
+        # Legende
+        legend_lines = []
+        for p in self.panels:
+            legend_lines.append(f"{p['num']}: {p['label']}")
+
+        total_lines = len(answer_lines) + len(legend_lines) + 3  # headers + spacing
+        block_h = padding + total_lines * line_h + padding
+
+        new_h = grid_img.size[1] + block_h
+        result_img = Image.new("RGB", (img_w, new_h), (245, 245, 245))
+        result_img.paste(grid_img, (0, 0))
+
+        draw = ImageDraw.Draw(result_img)
+        y_start = grid_img.size[1]
+        draw.line([(0, y_start), (img_w, y_start)], fill=(180, 180, 180), width=2)
+
+        y = y_start + padding
+
+        # Antworten
+        if answer_lines:
+            draw.text((padding, y), "Ergebnisse", fill=(40, 40, 40), font=font_bold)
+            y += line_h
+            for line in answer_lines:
+                draw.text((padding, y), line, fill=(60, 60, 60), font=font_small)
+                y += line_h
+
+        y += line_h // 2
+
+        # Legende
+        draw.text((padding, y), "Legende", fill=(40, 40, 40), font=font_bold)
+        y += line_h
+        for line in legend_lines:
+            num_str = line.split(":")[0]
+            rest = ":".join(line.split(":")[1:])
+            draw.text((padding, y), f"{num_str}:", fill=(255, 50, 50), font=font_bold)
+            draw.text((padding + 30, y), rest.strip(), fill=(60, 60, 60), font=font_small)
+            y += line_h
+
+        return result_img
+
+    # ── Private Helpers ───────────────────────────────────────────────
+
+    def _compose_quarter_tile(self, batch):
+        """Setzt bis zu 4 Quarters in eine tile_size x tile_size Kachel."""
+        half = self.tile_size // 2
+        qsize = half - self.GRID_BORDER
+        canvas = Image.new("RGB", (self.tile_size, self.tile_size), (255, 255, 255))
+        draw = ImageDraw.Draw(canvas)
+
+        # Grid-Linien
+        draw.line([(half, 0), (half, self.tile_size)], fill=(200, 200, 200), width=self.GRID_BORDER)
+        draw.line([(0, half), (self.tile_size, half)], fill=(200, 200, 200), width=self.GRID_BORDER)
+
+        positions = [
+            (self.GRID_BORDER // 2, self.GRID_BORDER // 2),
+            (half + self.GRID_BORDER // 2, self.GRID_BORDER // 2),
+            (self.GRID_BORDER // 2, half + self.GRID_BORDER // 2),
+            (half + self.GRID_BORDER // 2, half + self.GRID_BORDER // 2),
+        ]
+
+        for idx, p in enumerate(batch):
+            if idx >= 4:
+                break
+            px, py = positions[idx]
+            img = p["image"]
+            cw, ch = img.size
+            offset_x = px + (qsize - cw) // 2
+            offset_y = py + (qsize - ch) // 2
+            canvas.paste(img, (offset_x, offset_y))
+            self._stamp_number_at(canvas, p["num"], px + 4, py + 2)
+
+        return canvas
+
+    def _stamp_number(self, image, num):
+        """Schreibt Nummer oben links aufs Bild."""
+        draw = ImageDraw.Draw(image)
+        font = self._get_number_font()
+        txt = str(num)
+        bbox = draw.textbbox((0, 0), txt, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        draw.rectangle([(6, 4), (6 + tw + 12, 4 + th + 8)], fill=(0, 0, 0))
+        draw.text((12, 8), txt, fill=(255, 80, 80), font=font)
+        return image
+
+    def _stamp_number_at(self, image, num, x, y):
+        """Schreibt Nummer an bestimmte Position."""
+        draw = ImageDraw.Draw(image)
+        font = self._get_number_font()
+        txt = str(num)
+        bbox = draw.textbbox((0, 0), txt, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        draw.rectangle([(x, y), (x + tw + 12, y + th + 8)], fill=(0, 0, 0))
+        draw.text((x + 6, y + 4), txt, fill=(255, 80, 80), font=font)
+
+    def _get_number_font(self):
+        try:
+            return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 36)
+        except (OSError, IOError):
+            return ImageFont.load_default()
+
+    def _get_fonts(self):
+        try:
+            font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 14)
+            font_bold = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 14)
+            font_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 12)
+        except (OSError, IOError):
+            font = ImageFont.load_default()
+            font_bold = font
+            font_small = font
+        return font, font_bold, font_small
+
+    def _calc_layout(self, n):
+        """Berechnet cols x rows für n Kacheln. Leicht breit (Richtung 16:9)."""
+        if n <= 1:
+            return 1, 1
+        if n <= 2:
+            return 2, 1
+        if n <= 4:
+            return 2, 2
+        if n <= 6:
+            return 3, 2
+        if n <= 9:
+            return 3, 3
+        cols = 4
+        rows = math.ceil(n / cols)
+        return cols, rows
 
 
 def validate_imagery_config(imagery_cfg):
@@ -466,21 +685,20 @@ def _image_to_b64(image):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def crop_building(clean_image, geometry_wkt, lat, lon, imagery_cfg):
-    """Erstellt 1:1 Crop des Gebäudes auf weißer Leinwand. NICHT skalieren.
-    Returns (crop_image, crop_info_dict) oder (None, None) wenn kein Polygon."""
+def crop_building_raw(clean_image, geometry_wkt, lat, lon, imagery_cfg):
+    """Erstellt 1:1 Crop des Gebäudes, RAW ohne Canvas. NICHT skalieren.
+    Returns (crop_region, crop_info_dict) oder (None, None) wenn kein Polygon.
+    crop_info enthält auch 'crop_w_px' und 'crop_h_px' in Pixeln."""
     if not geometry_wkt:
         return None, None
 
     img_size = imagery_cfg["image_size"]
     radius_m = imagery_cfg.get("edge", 120) / 2
 
-    # Pixel-Koordinaten des Polygons berechnen
     points = wkt_to_pixel_coords(geometry_wkt, lat, lon, radius_m, img_size)
     if not points:
         return None, None
 
-    # Bounding Box mit großzügigem Padding
     xs = [p[0] for p in points]
     ys = [p[1] for p in points]
     padding_px = 30
@@ -489,27 +707,130 @@ def crop_building(clean_image, geometry_wkt, lat, lon, imagery_cfg):
     x_max = min(img_size, max(xs) + padding_px)
     y_max = min(img_size, max(ys) + padding_px)
 
-    # Crop ausschneiden (1:1, kein Resize)
     crop_region = clean_image.crop((x_min, y_min, x_max, y_max))
     crop_w, crop_h = crop_region.size
 
-    # Auf weiße 768x768 Leinwand setzen, mittig
+    edge = imagery_cfg.get("edge", 120)
+    m_per_px = edge / img_size
+
+    crop_info = {
+        "crop_w": round(crop_w * m_per_px, 1),
+        "crop_h": round(crop_h * m_per_px, 1),
+        "crop_w_px": crop_w,
+        "crop_h_px": crop_h,
+    }
+    return crop_region, crop_info
+
+
+def crop_building(clean_image, geometry_wkt, lat, lon, imagery_cfg):
+    """Erstellt 1:1 Crop auf weißer Leinwand (legacy). NICHT skalieren.
+    Returns (crop_image, crop_info_dict) oder (None, None) wenn kein Polygon."""
+    crop_region, crop_info = crop_building_raw(clean_image, geometry_wkt, lat, lon, imagery_cfg)
+    if crop_region is None:
+        return None, None
+
+    img_size = imagery_cfg["image_size"]
+    crop_w, crop_h = crop_region.size
     canvas = Image.new("RGB", (img_size, img_size), (255, 255, 255))
     paste_x = (img_size - crop_w) // 2
     paste_y = (img_size - crop_h) // 2
     canvas.paste(crop_region, (paste_x, paste_y))
-
-    # Meter pro Pixel berechnen (aus edge)
-    edge = imagery_cfg.get("edge", 120)
-    m_per_px = edge / img_size
-    crop_m_w = round(crop_w * m_per_px, 1)
-    crop_m_h = round(crop_h * m_per_px, 1)
-
-    crop_info = {
-        "crop_w": crop_m_w,
-        "crop_h": crop_m_h,
-    }
     return canvas, crop_info
+
+
+def is_quarter(crop_info, imagery_cfg, grid_border=16):
+    """Prüft ob ein Crop in ein Viertel des Hauptbilds passt.
+    Returns True wenn beide Seiten <= (image_size/2 - grid_border)."""
+    if not crop_info:
+        return False
+    img_size = imagery_cfg["image_size"]
+    max_side = img_size // 2 - grid_border
+    return crop_info["crop_w_px"] <= max_side and crop_info["crop_h_px"] <= max_side
+
+
+def compose_quarter_grid(crops, imagery_cfg, grid_border=16):
+    """Setzt bis zu 4 raw Crops nummeriert in ein 2x2 Grid auf image_size x image_size Canvas.
+    crops: list of (crop_region_PIL, number_int, label_str)
+    Nummer wird oben links aufs Crop geschrieben.
+    Returns grid_image (PIL). Leere Kacheln bleiben weiß."""
+    from PIL import ImageDraw, ImageFont
+
+    img_size = imagery_cfg["image_size"]
+    half = img_size // 2
+    quarter_size = half - grid_border
+
+    canvas = Image.new("RGB", (img_size, img_size), (255, 255, 255))
+    draw = ImageDraw.Draw(canvas)
+
+    # Grid-Linien
+    draw.line([(half, 0), (half, img_size)], fill=(180, 180, 180), width=grid_border)
+    draw.line([(0, half), (img_size, half)], fill=(180, 180, 180), width=grid_border)
+
+    positions = [
+        (grid_border // 2, grid_border // 2),                  # oben links
+        (half + grid_border // 2, grid_border // 2),            # oben rechts
+        (grid_border // 2, half + grid_border // 2),            # unten links
+        (half + grid_border // 2, half + grid_border // 2),     # unten rechts
+    ]
+
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 28)
+    except (OSError, IOError):
+        font = ImageFont.load_default()
+
+    for idx, (crop_img, num, _label) in enumerate(crops[:4]):
+        if crop_img is None:
+            continue
+        px, py = positions[idx]
+        cw, ch = crop_img.size
+        # Mittig in der Kachel platzieren
+        offset_x = px + (quarter_size - cw) // 2
+        offset_y = py + (quarter_size - ch) // 2
+        canvas.paste(crop_img, (offset_x, offset_y))
+
+        # Nummer oben links in die Kachel
+        draw.text((px + 4, py + 2), str(num), fill=(255, 50, 50), font=font)
+
+    return canvas
+
+
+def render_legend(grid_image, legend_entries, imagery_cfg):
+    """Rendert Legende unter das Grid-Bild.
+    legend_entries: list of (number_int, label_str)
+    Returns neues Bild (breiter bleibt gleich, höher wird's)."""
+    from PIL import ImageDraw, ImageFont
+
+    img_w = grid_image.size[0]
+
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 16)
+        font_bold = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 16)
+    except (OSError, IOError):
+        font = ImageFont.load_default()
+        font_bold = font
+
+    # Legendenhöhe berechnen
+    line_height = 24
+    padding = 12
+    legend_h = padding + len(legend_entries) * line_height + padding
+
+    # Neues Bild: Grid + Legende
+    new_h = grid_image.size[1] + legend_h
+    result = Image.new("RGB", (img_w, new_h), (245, 245, 245))
+    result.paste(grid_image, (0, 0))
+
+    draw = ImageDraw.Draw(result)
+    # Trennlinie
+    y_start = grid_image.size[1]
+    draw.line([(0, y_start), (img_w, y_start)], fill=(180, 180, 180), width=2)
+
+    y = y_start + padding
+    for num, label in legend_entries:
+        draw.text((padding, y), f"{num}:", fill=(255, 50, 50), font=font_bold)
+        draw.text((padding + 30, y), label, fill=(60, 60, 60), font=font)
+        y += line_height
+
+    return result
 
 
 def save_datasheet(image, plz, street, housenumber, osm_context, vision_result, config,

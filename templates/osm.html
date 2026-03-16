@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title_extra %} – OSM Import{% endblock %}
+
+{% block content %}
+<h1 style="margin-bottom:1rem;">OSM Import</h1>
+
+<div class="grid-2">
+  <div>
+    <div class="card">
+      <h2>Import</h2>
+      <label for="osm-country">Land</label>
+      <select id="osm-country">
+        <option value="AT" selected>🇦🇹 Austria</option>
+        <option value="DE">🇩🇪 Germany</option>
+        <option value="CH">🇨🇭 Switzerland</option>
+      </select>
+
+      <label for="osm-plz">PLZ (komma-getrennt, Wildcards erlaubt)</label>
+      <input type="text" id="osm-plz" placeholder="z.B. 83367, 833*">
+
+      <label>Sleep zwischen PLZ: <span id="plz-sleep-val">{{ plz_sleep }}</span>s</label>
+      <input type="range" id="plz-sleep" min="0" max="30" value="{{ plz_sleep }}" step="1"
+             oninput="document.getElementById('plz-sleep-val').textContent=this.value">
+
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="startOSM()">Import starten</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Extra Tags</h2>
+      <p style="font-size:0.8rem; color:var(--text-dim); margin-bottom:0.75rem;">
+        OSM-Tags die zusätzlich importiert werden. Switch = aktiv, Checkbox = an Vision mitschicken.
+      </p>
+      <div id="extra-tags-list">
+        {% for tag in extra_tags %}
+        <div class="switch-row" style="flex-wrap:wrap; gap:0.4rem;">
+          <label class="switch">
+            <input type="checkbox" class="tag-active" data-tag="{{ tag.tag }}" {% if tag.active %}checked{% endif %}>
+            <span class="slider"></span>
+          </label>
+          <label style="min-width:140px;">{{ tag.tag }}</label>
+          <div class="checkbox-row" style="padding:0;">
+            <input type="checkbox" class="tag-vision" data-tag="{{ tag.tag }}" {% if tag.in_vision %}checked{% endif %}>
+            <label style="font-size:0.78rem; color:var(--text-dim);">Vision</label>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      <div style="margin-top:0.75rem; display:flex; gap:0.5rem;">
+        <input type="text" id="new-tag" placeholder="Neuer Tag (z.B. addr:suburb)" style="margin:0; flex:1;">
+        <button class="btn btn-sm btn-secondary" onclick="addTag()">+</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Statistik</h2>
+      <div class="stats-bar">
+        <div class="stat"><div class="stat-num" id="stat-total">-</div><div class="stat-label">Gesamt</div></div>
+        <div class="stat"><div class="stat-num" id="stat-nodes">-</div><div class="stat-label">Nodes</div></div>
+        <div class="stat"><div class="stat-num" id="stat-ways">-</div><div class="stat-label">Ways</div></div>
+        <div class="stat"><div class="stat-num" id="stat-done">-</div><div class="stat-label">Done</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <!-- OSM output goes into global session log -->
+    <div class="card">
+      <h2>Hinweis</h2>
+      <p style="font-size:0.85rem; color:var(--text-dim);">
+        Output erscheint im Session Log (unten aufklappen).
+        Nach dem Import können Generate und View genutzt werden.
+      </p>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function startOSM() {
+  const country = document.getElementById('osm-country').value;
+  const plz = document.getElementById('osm-plz').value;
+  const sleep = document.getElementById('plz-sleep').value;
+  if (!plz) { alert('PLZ eingeben'); return; }
+
+  // Open verbose panel
+  document.getElementById('verbose-switch').checked = true;
+  document.getElementById('verbose-body').classList.add('open');
+
+  appendLog('--- OSM Import ---');
+  appendLog('PLZ: ' + plz + ' (' + country + ')');
+
+  fetch('/api/osm/run', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({country, plz, plz_sleep: parseInt(sleep)})
+  }).then(r => {
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    function read() {
+      reader.read().then(({done, value}) => {
+        if (done) { loadStats(); return; }
+        appendLog(decoder.decode(value).trimEnd());
+        read();
+      });
+    }
+    read();
+  }).catch(e => appendLog('Fehler: ' + e));
+}
+
+function addTag() {
+  const input = document.getElementById('new-tag');
+  const tag = input.value.trim();
+  if (!tag) return;
+  fetch('/api/osm/tags', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({tag, active: true, in_vision: false})
+  }).then(() => location.reload());
+}
+
+function loadStats() {
+  fetch('/api/stats').then(r => r.json()).then(s => {
+    document.getElementById('stat-total').textContent = s.total;
+    document.getElementById('stat-nodes').textContent = s.nodes;
+    document.getElementById('stat-ways').textContent = s.ways;
+    document.getElementById('stat-done').textContent = s.done;
+  });
+}
+
+loadStats();
+</script>
+{% endblock %}

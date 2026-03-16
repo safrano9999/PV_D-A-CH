@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% block title_extra %} – Vision{% endblock %}
+
+{% block content %}
+<h1 style="margin-bottom:1rem;">Vision Einstellungen</h1>
+
+<div class="grid-2">
+  <div>
+    <!-- Image switches -->
+    <div class="card">
+      <h2>Bildmodus</h2>
+
+      <div class="switch-row">
+        <label class="switch">
+          <input type="checkbox" id="sw-overlay" checked onchange="enforceImageToggle('overlay')">
+          <span class="slider"></span>
+        </label>
+        <label>Overlay (Gebäude markiert)</label>
+      </div>
+      <div class="checkbox-row" id="opt-overlay-crop" style="padding-left:3.5rem;">
+        <input type="checkbox" id="sw-overlay-crop">
+        <label for="sw-overlay-crop">Crop</label>
+      </div>
+
+      <div class="switch-row">
+        <label class="switch">
+          <input type="checkbox" id="sw-plain" checked onchange="enforceImageToggle('plain')">
+          <span class="slider"></span>
+        </label>
+        <label>Plain (Satellitenbild pur)</label>
+      </div>
+      <div class="checkbox-row" id="opt-plain-crop" style="padding-left:3.5rem;">
+        <input type="checkbox" id="sw-plain-crop">
+        <label for="sw-plain-crop">Crop</label>
+      </div>
+
+      <hr style="border-color:var(--border); margin:0.75rem 0;">
+
+      <div class="switch-row">
+        <label class="switch">
+          <input type="checkbox" id="sw-calibration" checked>
+          <span class="slider"></span>
+        </label>
+        <label>Calibration</label>
+        <span class="cal-status {{ 'cal-ok' if cal_exists else 'cal-pending' }}" style="margin-left:auto;">
+          {{ 'Vorhanden' if cal_exists else 'Wird generiert' }}
+        </span>
+      </div>
+    </div>
+
+    <!-- LiteLLM params -->
+    <div class="card">
+      <h2>LiteLLM Parameter</h2>
+      <label>max_retries</label>
+      <input type="number" id="param-retries" value="{{ params.max_retries }}" min="0" max="10">
+      <label>request_timeout (s)</label>
+      <input type="number" id="param-timeout" value="{{ params.request_timeout }}" min="5" max="300">
+      <label>batch_size</label>
+      <input type="number" id="param-batch" value="{{ params.batch_size }}" min="1" max="100">
+    </div>
+
+    <!-- Imagery params -->
+    <div class="card">
+      <h2>Imagery Parameter</h2>
+      <label>zoom</label>
+      <input type="number" id="param-zoom" value="{{ imagery.zoom }}" min="1" max="21">
+      <label>edge (Meter)</label>
+      <input type="number" id="param-edge" value="{{ imagery.edge }}" min="50" max="500">
+      <label>image_size (Pixel)</label>
+      <input type="number" id="param-imgsize" value="{{ imagery.image_size }}" min="256" max="2048">
+    </div>
+  </div>
+
+  <div>
+    <!-- Questions -->
+    <div class="card">
+      <h2>Fragen</h2>
+      <div id="questions-list">
+        {% for q in questions %}
+        <div class="question-item" data-key="{{ q.key }}">
+          <div class="q-header">
+            <label class="switch">
+              <input type="checkbox" class="q-active" {% if q.active %}checked{% endif %}>
+              <span class="slider"></span>
+            </label>
+            <span class="q-name">{{ q.name or q.key }}</span>
+            <span class="q-type">{{ q.type }}</span>
+            <div class="checkbox-row" style="padding:0; margin-left:auto;">
+              <input type="checkbox" class="q-certainty" {% if q.certainty %}checked{% endif %}>
+              <label style="font-size:0.75rem;">Certainty</label>
+            </div>
+          </div>
+          <input type="text" class="q-name-input" value="{{ q.name or q.key }}" placeholder="Name (DB-Spalte)" style="margin-bottom:0.25rem;">
+          <select class="q-type-select" style="width:auto; display:inline-block; margin-bottom:0.25rem;">
+            <option value="float" {% if q.type == 'float' %}selected{% endif %}>float</option>
+            <option value="int" {% if q.type == 'int' %}selected{% endif %}>int</option>
+            <option value="bool" {% if q.type == 'bool' %}selected{% endif %}>bool</option>
+            <option value="string" {% if q.type == 'string' %}selected{% endif %}>string</option>
+          </select>
+          <textarea class="q-text" rows="2">{{ q.question }}</textarea>
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="btn-group">
+        <button class="btn btn-sm btn-success" onclick="addQuestion()">+ Neue Frage</button>
+        <button class="btn btn-sm btn-primary" onclick="saveQuestions()" style="margin-left:auto;">Speichern</button>
+      </div>
+    </div>
+
+    <!-- References -->
+    <div class="card">
+      <h2>Referenzen</h2>
+      {% if references %}
+      <div id="ref-list">
+        {% for ref in references %}
+        <div class="ref-item">
+          <label class="switch">
+            <input type="checkbox" class="ref-active" data-id="{{ ref.id }}" {% if ref.active %}checked{% endif %}>
+            <span class="slider"></span>
+          </label>
+          {% if ref.has_blob %}
+          <img class="thumb" src="/api/image/{{ ref.id }}" alt="Ref">
+          {% else %}
+          <div class="thumb" style="background:var(--border); display:flex; align-items:center; justify-content:center; font-size:0.7rem; color:var(--text-dim);">Kein Bild</div>
+          {% endif %}
+          <div class="ref-label">
+            <strong>{{ ref.plz }}</strong> {{ ref.street }} {{ ref.housenumber }}<br>
+            <span style="font-size:0.78rem; color:var(--text-dim);">{{ ref.city or '' }}</span>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p style="color:var(--text-dim); font-size:0.85rem;">Noch keine Referenzen. Bei Generate "Use as Ref" setzen.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function updateCropOpts() {
+  document.getElementById('opt-overlay-crop').style.display =
+    document.getElementById('sw-overlay').checked ? '' : 'none';
+  document.getElementById('opt-plain-crop').style.display =
+    document.getElementById('sw-plain').checked ? '' : 'none';
+}
+updateCropOpts();
+
+/* Overlay/Plain toggle: mind. eins muss an sein */
+function enforceImageToggle(changed) {
+  const overlay = document.getElementById('sw-overlay');
+  const plain = document.getElementById('sw-plain');
+  if (!overlay.checked && !plain.checked) {
+    if (changed === 'overlay') plain.checked = true;
+    else overlay.checked = true;
+  }
+  updateCropOpts();
+}
+
+function addQuestion() {
+  const list = document.getElementById('questions-list');
+  const idx = list.children.length;
+  const key = 'new_question_' + idx;
+  const html = `
+    <div class="question-item" data-key="${key}">
+      <div class="q-header">
+        <label class="switch"><input type="checkbox" class="q-active" checked><span class="slider"></span></label>
+        <span class="q-name">${key}</span>
+        <span class="q-type">string</span>
+        <div class="checkbox-row" style="padding:0; margin-left:auto;">
+          <input type="checkbox" class="q-certainty" checked>
+          <label style="font-size:0.75rem;">Certainty</label>
+        </div>
+      </div>
+      <input type="text" class="q-name-input" value="" placeholder="Name (wird DB-Spalte + TOML-Key)">
+      <select class="q-type-select" style="width:auto; display:inline-block; margin-bottom:0.25rem;">
+        <option value="float">float</option><option value="int">int</option>
+        <option value="bool">bool</option><option value="string" selected>string</option>
+      </select>
+      <textarea class="q-text" rows="2" placeholder="Fragetext an das Modell..."></textarea>
+    </div>`;
+  list.insertAdjacentHTML('beforeend', html);
+}
+
+function saveQuestions() {
+  const items = document.querySelectorAll('.question-item');
+  const questions = [];
+  items.forEach(item => {
+    questions.push({
+      key: item.querySelector('.q-name-input').value.trim() || item.dataset.key,
+      type: item.querySelector('.q-type-select').value,
+      question: item.querySelector('.q-text').value,
+      active: item.querySelector('.q-active').checked,
+      certainty: item.querySelector('.q-certainty').checked,
+    });
+  });
+
+  fetch('/api/vision/questions', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({questions})
+  }).then(r => r.json()).then(data => {
+    if (data.status === 'ok') {
+      appendLog('Vision-Fragen gespeichert (' + questions.length + ')');
+      location.reload();
+    }
+  });
+}
+</script>
+{% endblock %}

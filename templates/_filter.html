@@ -1,0 +1,134 @@
+{# Reusable filter + checkbox address list component.
+   Requires: filterId (unique prefix), showActions (bool) #}
+
+<div class="card" id="{{ filterId }}-filter">
+  <h2>Filter</h2>
+  <label for="{{ filterId }}-country">Land</label>
+  <select id="{{ filterId }}-country">
+    <option value="AT" selected>🇦🇹 Austria</option>
+    <option value="DE">🇩🇪 Germany</option>
+    <option value="CH">🇨🇭 Switzerland</option>
+  </select>
+
+  <label for="{{ filterId }}-plz">PLZ (Wildcards: 75*, 200*, 20000-20999)</label>
+  <input type="text" id="{{ filterId }}-plz" placeholder="z.B. 83367, 833*">
+
+  <label for="{{ filterId }}-street">Strasse (Wildcards: berg*, haupt*)</label>
+  <input type="text" id="{{ filterId }}-street" placeholder="z.B. berg*, hauptstraße">
+
+  <label for="{{ filterId }}-hn">Hausnummern (Ranges: 1-3, 6)</label>
+  <input type="text" id="{{ filterId }}-hn" placeholder="z.B. 1-10, 15">
+
+  <div class="btn-group">
+    <button class="btn btn-primary" onclick="filterAddresses('{{ filterId }}')">Filtern</button>
+    <button class="btn btn-secondary" onclick="clearFilter('{{ filterId }}')">Reset</button>
+  </div>
+</div>
+
+<div class="card" id="{{ filterId }}-results">
+  <div class="address-list-header">
+    <h2>Adressen</h2>
+    <span class="count" id="{{ filterId }}-count">0 Ergebnisse</span>
+  </div>
+  <div class="btn-group">
+    <button class="btn btn-sm btn-secondary" onclick="selectAll('{{ filterId }}')">Alle</button>
+    <button class="btn btn-sm btn-secondary" onclick="selectNone('{{ filterId }}')">Keine</button>
+    <button class="btn btn-sm btn-secondary" onclick="invertSelection('{{ filterId }}')">Invertieren</button>
+    <span style="margin-left:auto; font-size:0.8rem; color:var(--text-dim);">
+      <span id="{{ filterId }}-selected">0</span> ausgewählt
+    </span>
+  </div>
+  <div class="address-list" id="{{ filterId }}-list">
+    <p style="color:var(--text-dim); padding:2rem; text-align:center;">Filter setzen und suchen</p>
+  </div>
+</div>
+
+<script>
+function filterAddresses(prefix) {
+  const country = document.getElementById(prefix + '-country').value;
+  const plz = document.getElementById(prefix + '-plz').value;
+  const street = document.getElementById(prefix + '-street').value;
+  const hn = document.getElementById(prefix + '-hn').value;
+
+  const params = new URLSearchParams();
+  if (country) params.set('country', country);
+  if (plz && plz.trim() !== '*') params.set('plz', plz);
+  if (street && street.trim() !== '*') params.set('street', street);
+  if (hn && hn.trim() !== '*') params.set('housenumbers', hn);
+  // leer = alles, sortiert ab kleinster PLZ
+
+  fetch('/api/addresses?' + params.toString())
+    .then(r => r.json())
+    .then(data => renderAddressList(prefix, data));
+}
+
+function renderAddressList(prefix, data) {
+  const list = document.getElementById(prefix + '-list');
+  const countEl = document.getElementById(prefix + '-count');
+  countEl.textContent = data.length + ' Ergebnisse';
+
+  if (data.length === 0) {
+    list.innerHTML = '<p style="color:var(--text-dim); padding:2rem; text-align:center;">Keine Treffer</p>';
+    updateSelectedCount(prefix);
+    return;
+  }
+
+  const statusLabels = {0: 'Node', 1: 'Way', 2: 'Done'};
+  list.innerHTML = data.map(row => `
+    <div class="address-item">
+      <input type="checkbox" class="${prefix}-cb" value="${row.id}" data-address='${JSON.stringify(row)}' checked
+             onchange="updateSelectedCount('${prefix}')">
+      <div class="addr-info">
+        <span class="addr-plz">${row.plz}</span>
+        <span class="addr-street">${row.street || ''}</span>
+        <span class="addr-hn">${row.housenumber || ''}</span>
+        ${row.city ? '<br><span style="color:var(--text-dim);font-size:0.78rem;">' + row.city + '</span>' : ''}
+      </div>
+      <span class="status status-${row.status}">${statusLabels[row.status] || row.status}</span>
+    </div>
+  `).join('');
+  updateSelectedCount(prefix);
+}
+
+function selectAll(prefix) {
+  document.querySelectorAll('.' + prefix + '-cb').forEach(cb => cb.checked = true);
+  updateSelectedCount(prefix);
+}
+
+function selectNone(prefix) {
+  document.querySelectorAll('.' + prefix + '-cb').forEach(cb => cb.checked = false);
+  updateSelectedCount(prefix);
+}
+
+function invertSelection(prefix) {
+  document.querySelectorAll('.' + prefix + '-cb').forEach(cb => cb.checked = !cb.checked);
+  updateSelectedCount(prefix);
+}
+
+function updateSelectedCount(prefix) {
+  const checked = document.querySelectorAll('.' + prefix + '-cb:checked').length;
+  const el = document.getElementById(prefix + '-selected');
+  if (el) el.textContent = checked;
+}
+
+function getSelectedIds(prefix) {
+  return Array.from(document.querySelectorAll('.' + prefix + '-cb:checked'))
+    .map(cb => parseInt(cb.value));
+}
+
+function getSelectedAddresses(prefix) {
+  return Array.from(document.querySelectorAll('.' + prefix + '-cb:checked'))
+    .map(cb => JSON.parse(cb.dataset.address));
+}
+
+function clearFilter(prefix) {
+  document.getElementById(prefix + '-country').value = '';
+  document.getElementById(prefix + '-plz').value = '';
+  document.getElementById(prefix + '-street').value = '';
+  document.getElementById(prefix + '-hn').value = '';
+  document.getElementById(prefix + '-list').innerHTML =
+    '<p style="color:var(--text-dim); padding:2rem; text-align:center;">Filter setzen und suchen</p>';
+  document.getElementById(prefix + '-count').textContent = '0 Ergebnisse';
+  updateSelectedCount(prefix);
+}
+</script>

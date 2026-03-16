@@ -5,3 +5,4 @@ python-dotenv
 litellm
 OWSLib
 Pillow
+flask

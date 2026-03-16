@@ -26,7 +26,7 @@ crop = true          # 1:1 Crop des Gebäudes auf weißer 768x768 Leinwand (brau
 calibration = true   # Sportplatz-Kalibrierbild mitschicken (braucht calibration.py)
 
 [vision]
-model = "anthropic/claude-haiku-4-5"
+model = "anthropic/claude-opus-4-6"
 fallback_models = []
 max_retries = 3
 request_timeout = 30
