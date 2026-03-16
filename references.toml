@@ -1,0 +1,8 @@
+# references.toml – Referenzbilder für PV D-A-CH Vision
+
+["83367_Achenstraße_3"]
+plz = "83367"
+street = "Achenstraße"
+housenumber = "3"
+image_path = "references/ref_83367_Achenstraße_3.jpg"
+prompt_text = "Dieses Haus (Achenstraße 3, 83367) hat eine Grundfläche von 210m², ca 14x15m. Es gibt zwei Dachhälften, dabei ist die südliche vollständig mit PV Modulen belegt, es sind ältere Module ca von 2010 in den Dimensionen von ca 0.6x1m. pv_present = true."

@@ -42,7 +42,7 @@ Wenn include_certainty aktiv ist, gib für jedes Feld zusätzlich ein <feldname>
 
 # Prompt-Bausteine mit Platzhaltern (werden vom Skript befüllt)
 [vision.prompts]
-double_image = "Das Bild besteht aus zwei Hälften. Links: Satellitenbild mit dem Zielgebäude rot umrandet und beschriftet. Rechts: dasselbe Gebiet ohne Markierung. Analysiere NUR das markierte Gebäude."
+double_image = "Das Bild besteht aus zwei Hälften. Links (①): Reines Satellitenbild. Rechts (②): dasselbe Gebiet mit dem Zielgebäude rot umrandet und beschriftet. Analysiere NUR das markierte Gebäude."
 single_overlay = "Das Zielgebäude ist rot umrandet und beschriftet. Analysiere NUR dieses Gebäude."
 single_clean = "Das Zielgebäude befindet sich in der Bildmitte."
 scale_hint = "Bildausschnitt: {scale}x{scale} Meter bei {img_size}x{img_size} Pixeln."
@@ -52,13 +52,14 @@ crop_hint = "Der Crop zeigt {crop_w}x{crop_h} Meter, 1:1 Pixel ohne Skalierung."
 [vision.roof_slope_multiplier]
 flat = 1.00
 pultdach = 1.03
-satteldach = 1.15
+satteldach = 1.20
 satteldach_steil = 1.31
 walmdach = 1.12
 default = 1.10
 
 [vision.questions]
 roof_area_total_sqm = { type = "float", question = "Schätze die Gesamtdachfläche des Gebäudes in Quadratmetern. Nutze die Bildskala als Referenz." }
+roof_area_reasoning = { type = "string", question = "Erkläre kurz, wie du alle Referenzbilder und die Erklärungen und Werte dazu intelligent genutzt hast, um die gefragte Fläche präzise zu ermitteln." }
 roof_area_usable_sqm = { type = "float", question = "Schätze die nutzbare PV-Fläche in Quadratmetern. Abzüge: Hindernisse (Kamine, Dachfenster, Gauben, Antennen), Dachrand (mind. 50cm), verschattete Bereiche, zu steile oder ungünstig ausgerichtete Teilflächen." }
 potential_module_count = { type = "int", question = "Wie viele Standard-PV-Module (1.8m x 1.1m, Mindestabstand 20mm zwischen Modulen, 50cm Abstand zum Dachrand) passen auf die nutzbare Fläche? Berücksichtige die Dachform und -neigung." }
 pv_present = { type = "bool", question = "Ist Photovoltaik (PV) auf dem Dach installiert? Solarthermie ist KEIN PV." }
