@@ -33,7 +33,7 @@
       <!-- Schicht 2: Imagery -->
       <div class="switch-row" style="border-bottom:1px solid var(--border); padding-bottom:0.5rem; margin-bottom:0.5rem;">
         <label class="switch">
-          <input type="checkbox" id="layer-imagery" checked onchange="toggleImageryOpts()">
+          <input type="checkbox" id="layer-imagery" {% if config.get('do_imagery', true) %}checked{% endif %} onchange="toggleImageryOpts()">
           <span class="slider"></span>
         </label>
         <div>
@@ -46,24 +46,24 @@
         <div id="blob-opts" style="padding-left:1.5rem;">
           <div class="switch-row">
             <label class="switch">
-              <input type="checkbox" id="opt-blob-overlay" checked onchange="updateBlobCrops()">
+              <input type="checkbox" id="opt-blob-overlay" {% if imagery.get('overlay', true) %}checked{% endif %} onchange="updateBlobCrops()">
               <span class="slider"></span>
             </label>
             <label>Overlay</label>
           </div>
           <div class="checkbox-row" id="opt-blob-overlay-crop-row" style="padding-left:3.5rem;">
-            <input type="checkbox" id="opt-blob-overlay-crop">
+            <input type="checkbox" id="opt-blob-overlay-crop" {% if imagery.get('overlay_crop', imagery.get('crop', false)) %}checked{% endif %}>
             <label for="opt-blob-overlay-crop">Crop</label>
           </div>
           <div class="switch-row">
             <label class="switch">
-              <input type="checkbox" id="opt-blob-plain" checked onchange="updateBlobCrops()">
+              <input type="checkbox" id="opt-blob-plain" {% if imagery.get('plain', true) %}checked{% endif %} onchange="updateBlobCrops()">
               <span class="slider"></span>
             </label>
             <label>Plain</label>
           </div>
           <div class="checkbox-row" id="opt-blob-plain-crop-row" style="padding-left:3.5rem;">
-            <input type="checkbox" id="opt-blob-plain-crop">
+            <input type="checkbox" id="opt-blob-plain-crop" {% if imagery.get('plain_crop', imagery.get('crop', false)) %}checked{% endif %}>
             <label for="opt-blob-plain-crop">Crop</label>
           </div>
         </div>
@@ -72,7 +72,7 @@
       <!-- Schicht 3: Vision -->
       <div class="switch-row" style="border-bottom:1px solid var(--border); padding-bottom:0.5rem; margin-bottom:0.5rem; margin-top:0.75rem;">
         <label class="switch">
-          <input type="checkbox" id="layer-vision" checked onchange="toggleVisionLayer()">
+          <input type="checkbox" id="layer-vision" {% if config.get('do_vision', true) %}checked{% endif %} onchange="toggleVisionLayer()">
           <span class="slider"></span>
         </label>
         <div>
@@ -91,7 +91,7 @@
 
       <div class="switch-row">
         <label class="switch">
-          <input type="checkbox" id="opt-rescan">
+          <input type="checkbox" id="opt-rescan" {% if config.get('rescan', false) %}checked{% endif %}>
           <span class="slider"></span>
         </label>
         <div>
@@ -102,7 +102,7 @@
 
       <div class="switch-row">
         <label class="switch">
-          <input type="checkbox" id="opt-auto">
+          <input type="checkbox" id="opt-auto" {% if config.get('auto', false) %}checked{% endif %}>
           <span class="slider"></span>
         </label>
         <label style="color:var(--accent); font-weight:600;">Auto (durchlaufen)</label>
@@ -110,7 +110,7 @@
 
       <div class="switch-row">
         <label class="switch">
-          <input type="checkbox" id="opt-savepic">
+          <input type="checkbox" id="opt-savepic" {% if imagery.get('savepic', false) %}checked{% endif %}>
           <span class="slider"></span>
         </label>
         <div>
@@ -119,16 +119,9 @@
         </div>
       </div>
 
-      <label style="margin-top:0.5rem;">Sleep: <span id="sleep-val">0</span>s</label>
+      <label style="margin-top:0.5rem;">Sleep: <span id="sleep-val">{{ config.get('sleep', 0) }}</span>s</label>
       <input type="range" id="opt-sleep" min="0" max="100" value="0" step="1"
-             oninput="updateSleepDisplay()">
-
-      <label for="opt-model" style="margin-top:0.5rem;">Modell</label>
-      <select id="opt-model">
-        {% for m in models %}
-        <option value="{{ m }}" {% if m == current_model %}selected{% endif %}>{{ m }}</option>
-        {% endfor %}
-      </select>
+             oninput="updateSleepDisplay()" data-init-seconds="{{ config.get('sleep', 0) }}">
 
       <div class="btn-group" style="margin-top:1rem;">
         <button class="btn btn-primary" onclick="startGenerate()">Run starten</button>
@@ -272,7 +265,6 @@ function getOptions() {
     auto: document.getElementById('opt-auto').checked,
     savepic: document.getElementById('opt-savepic').checked,
     sleep: sliderToSeconds(document.getElementById('opt-sleep').value),
-    model: document.getElementById('opt-model').value,
     limit: parseInt(document.getElementById('opt-limit').value) || 0,
     map_source: document.getElementById('map-source').value,
   };
@@ -463,6 +455,38 @@ function stopGenerate() {
   appendLog('[STOP]');
 }
 
+/* Init sleep slider from saved seconds */
+function secondsToSlider(sec) {
+  if (sec <= 0) return 0;
+  return Math.round(Math.log10(sec) / Math.log10(120) * 100);
+}
+(function() {
+  const el = document.getElementById('opt-sleep');
+  const initSec = parseInt(el.dataset.initSeconds) || 0;
+  if (initSec > 0) el.value = secondsToSlider(initSec);
+})();
 updateSleepDisplay();
+
+function getPageDefaults() {
+  return {
+    limit: parseInt(document.getElementById('opt-limit').value) || 0,
+    rescan: document.getElementById('opt-rescan').checked,
+    auto: document.getElementById('opt-auto').checked,
+    sleep: sliderToSeconds(document.getElementById('opt-sleep').value),
+    do_imagery: document.getElementById('layer-imagery').checked,
+    do_vision: document.getElementById('layer-vision').checked,
+    imagery: {
+      overlay: document.getElementById('opt-blob-overlay').checked,
+      plain: document.getElementById('opt-blob-plain').checked,
+      overlay_crop: document.getElementById('opt-blob-overlay-crop').checked,
+      plain_crop: document.getElementById('opt-blob-plain-crop').checked,
+      crop: document.getElementById('opt-blob-overlay-crop').checked || document.getElementById('opt-blob-plain-crop').checked,
+      savepic: document.getElementById('opt-savepic').checked,
+    },
+    vision: {
+      store_image_blob: document.getElementById('opt-blob-overlay').checked || document.getElementById('opt-blob-plain').checked,
+    },
+  };
+}
 </script>
 {% endblock %}

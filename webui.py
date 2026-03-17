@@ -10,7 +10,7 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file
 from PIL import Image
-from sqlalchemy import text
+from sqlalchemy import MetaData, text
 
 try:
     import tomllib
@@ -18,7 +18,13 @@ except ModuleNotFoundError:
     import tomli as tomllib
 
 import shared
-from db import build_table, db_healthcheck, ensure_schema, write_vision_result
+from db import (
+    build_table,
+    db_healthcheck,
+    ensure_schema,
+    ensure_vision_columns,
+    write_vision_result,
+)
 
 # ─── App setup ────────────────────────────────────────────────────────
 
@@ -29,6 +35,15 @@ engine = shared.get_engine(db_cfg)
 db_healthcheck(engine)
 
 config = shared.load_config()
+
+metadata = MetaData()
+build_table(metadata)
+ensure_schema(engine, metadata)
+ensure_vision_columns(engine, config)
+
+# Build model registry from env keys + ollama + kilocode
+MODEL_REGISTRY = shared.build_model_registry()
+print(f"✔️  Providers: {', '.join(f'{p}({len(ms)})' for p, ms in MODEL_REGISTRY.items())}")
 
 VISION_QUESTIONS_FILE = "vision_questions.toml"
 
@@ -52,6 +67,25 @@ def _ensure_webui_columns():
 
 
 _ensure_webui_columns()
+
+
+def _coerce_review_value(current_value, raw_value):
+    """Convert edited review values back to a DB-friendly type."""
+    if raw_value is None:
+        return None
+
+    if isinstance(current_value, bool):
+        if isinstance(raw_value, bool):
+            return raw_value
+        return str(raw_value).strip().lower() in ("true", "1", "yes", "ja", "on")
+
+    if isinstance(current_value, int) and not isinstance(current_value, bool):
+        return int(raw_value)
+
+    if isinstance(current_value, float):
+        return float(raw_value)
+
+    return raw_value
 
 
 def _build_where(params):
@@ -183,12 +217,6 @@ def page_osm():
 
 @app.route("/generate")
 def page_generate():
-    models = [config["vision"].get("model", "anthropic/claude-haiku-4-5")]
-    for m in ["anthropic/claude-opus-4-6", "anthropic/claude-sonnet-4-6",
-              "anthropic/claude-haiku-4-5", "openai/gpt-4o", "openai/gpt-4o-mini"]:
-        if m not in models:
-            models.append(m)
-
     # Map sources for dropdown
     sources_data = shared.load_map_sources()
     map_sources = []
@@ -199,12 +227,14 @@ def page_generate():
     for key, src in sources_data.get("plz", {}).items():
         map_sources.append({"key": f"plz.{key}", "name": src.get("name", key), "selected": False})
 
+    imagery_cfg = config.get("imagery", {})
     return render_template("generate.html", active="generate",
                            has_data=_has_data(),
-                           models=models,
-                           current_model=config["vision"].get("model"),
+                           config=config,
                            limit=config.get("limit", 5),
-                           map_sources=map_sources)
+                           map_sources=map_sources,
+                           imagery=imagery_cfg,
+                           store_blob=config["vision"].get("store_image_blob", False))
 
 
 @app.route("/api/map_sources")
@@ -288,20 +318,23 @@ def page_vision():
     vision_cfg = config.get("vision", {})
     imagery_cfg = config.get("imagery", {})
 
+    # Model chain: default + fallbacks
+    current_model = vision_cfg.get("model", "anthropic/claude-haiku-4-5")
+    fallback_models = vision_cfg.get("fallback_models", [])
+    model_chain = [current_model] + fallback_models
+
     return render_template("vision.html", active="vision",
                            questions=questions,
                            references=references,
                            cal_exists=cal_exists,
+                           model_registry=MODEL_REGISTRY,
+                           model_chain=model_chain,
                            params={
                                "max_retries": vision_cfg.get("max_retries", 3),
                                "request_timeout": vision_cfg.get("request_timeout", 30),
                                "batch_size": vision_cfg.get("batch_size", 10),
                            },
-                           imagery={
-                               "zoom": imagery_cfg.get("zoom", 19),
-                               "edge": imagery_cfg.get("edge", 180),
-                               "image_size": imagery_cfg.get("image_size", 768),
-                           })
+                           imagery=imagery_cfg)
 
 
 # ─── API: Addresses ──────────────────────────────────────────────────
@@ -355,6 +388,23 @@ def api_stats():
         ways = conn.execute(text("SELECT COUNT(*) FROM pv_dach WHERE status=1")).scalar()
         done = conn.execute(text("SELECT COUNT(*) FROM pv_dach WHERE status=2")).scalar()
     return jsonify({"total": total, "nodes": nodes, "ways": ways, "done": done})
+
+
+# ─── API: Models ─────────────────────────────────────────────────────
+
+
+@app.route("/api/models")
+def api_models():
+    """Return model registry grouped by provider."""
+    return jsonify(MODEL_REGISTRY)
+
+
+@app.route("/api/models/refresh", methods=["POST"])
+def api_models_refresh():
+    """Re-scan env and rebuild model registry."""
+    global MODEL_REGISTRY
+    MODEL_REGISTRY = shared.build_model_registry()
+    return jsonify({"status": "ok", "providers": {p: len(ms) for p, ms in MODEL_REGISTRY.items()}})
 
 
 # ─── API: Export ─────────────────────────────────────────────────────
@@ -499,6 +549,124 @@ def api_save_questions():
     return jsonify({"status": "ok", "count": len(questions)})
 
 
+# ─── API: Save Defaults ────────────────────────────────────────────
+
+
+@app.route("/api/save_defaults", methods=["POST"])
+def api_save_defaults():
+    """Save current UI settings as defaults into PV_D-A-CH.toml."""
+    data = request.json or {}
+    toml_path = Path(shared.CONFIG_FILE)
+    changes = []  # Track what was changed for debug
+
+    # Read current TOML as text to preserve comments and structure
+    toml_text = toml_path.read_text(encoding="utf-8")
+
+    # Also load parsed config for reference
+    cfg = shared.load_config()
+
+    def _set(key, value, section=None):
+        """Update or insert key = value in TOML text."""
+        nonlocal toml_text
+        import re
+        if isinstance(value, bool):
+            val_str = "true" if value else "false"
+        elif isinstance(value, (int, float)):
+            val_str = str(value)
+        elif isinstance(value, str):
+            val_str = f'"{value}"'
+        else:
+            changes.append(f"  SKIP {key} (type={type(value).__name__})")
+            return
+        pattern = re.compile(rf'^(\s*{re.escape(key)}\s*=\s*).*$', re.MULTILINE)
+        if pattern.search(toml_text):
+            toml_text = pattern.sub(rf'\g<1>{val_str}', toml_text)
+            changes.append(f"  {key} = {val_str}")
+        else:
+            line = f"{key} = {val_str}\n"
+            if section:
+                section_pattern = re.compile(
+                    rf'(^\[{re.escape(section)}\]\n)(.*?)(?=^\[|\Z)',
+                    re.MULTILINE | re.DOTALL,
+                )
+                match = section_pattern.search(toml_text)
+                if match:
+                    body = match.group(2)
+                    if body and not body.endswith("\n"):
+                        body += "\n"
+                    new_body = body + line
+                    toml_text = (
+                        toml_text[:match.start()]
+                        + match.group(1)
+                        + new_body
+                        + toml_text[match.end():]
+                    )
+                    changes.append(f"  ADD [{section}] {key} = {val_str}")
+                    return
+            toml_text += ("\n" if not toml_text.endswith("\n") else "") + line
+            changes.append(f"  ADD {key} = {val_str}")
+
+    # Top-level
+    if "limit" in data:
+        _set("limit", int(data["limit"]))
+    if "plz_sleep" in data:
+        _set("plz_sleep", int(data["plz_sleep"]))
+    for k in ("rescan", "auto", "do_imagery", "do_vision"):
+        if k in data:
+            _set(k, bool(data[k]))
+    if "sleep" in data:
+        _set("sleep", int(data["sleep"]))
+
+    # [imagery]
+    img = data.get("imagery", {})
+    for k in ("overlay", "plain", "crop", "calibration", "savepic"):
+        if k in img:
+            _set(k, bool(img[k]), section="imagery")
+    for k in ("overlay_crop", "plain_crop"):
+        if k in img:
+            _set(k, bool(img[k]), section="imagery")
+    for k in ("zoom", "edge", "image_size"):
+        if k in img:
+            _set(k, int(img[k]), section="imagery")
+
+    # [vision]
+    vis = data.get("vision", {})
+    if "model" in vis:
+        _set("model", str(vis["model"]), section="vision")
+    if "store_image_blob" in vis:
+        _set("store_image_blob", bool(vis["store_image_blob"]), section="vision")
+    for k in ("max_retries", "request_timeout", "batch_size"):
+        if k in vis:
+            _set(k, int(vis[k]), section="vision")
+
+    # fallback_models is a list — needs special TOML serialization
+    if "fallback_models" in vis:
+        import re
+        fb = vis["fallback_models"]
+        if isinstance(fb, list):
+            fb_str = "[" + ", ".join(f'"{m}"' for m in fb) + "]"
+            pattern = re.compile(r'^(\s*fallback_models\s*=\s*).*$', re.MULTILINE)
+            if pattern.search(toml_text):
+                toml_text = pattern.sub(rf'\g<1>{fb_str}', toml_text)
+
+    toml_path.write_text(toml_text, encoding="utf-8")
+
+    # Save vision questions if included (active/certainty state)
+    questions = data.get("questions")
+    if questions and isinstance(questions, list):
+        _save_vision_questions(questions)
+        changes.append(f"  questions: {len(questions)} Fragen gespeichert")
+
+    # Reload config globally
+    global config
+    config = shared.load_config()
+
+    print(f"[SAVE_DEFAULTS] Received: {json.dumps(data, default=str)}")
+    print(f"[SAVE_DEFAULTS] Changes:\n" + "\n".join(changes))
+
+    return jsonify({"status": "ok", "file": str(toml_path), "changes": changes})
+
+
 # ─── API: Generate Pipeline ─────────────────────────────────────────
 
 
@@ -531,6 +699,9 @@ def api_generate_run():
 
 def _log(job_id, msg):
     jobs[job_id]["log"] += msg + "\n"
+    # Persist to file for debugging
+    with open("/tmp/webui_pipeline.log", "a") as f:
+        f.write(f"[{job_id}] {msg}\n")
 
 
 def _run_pipeline(job_id, ids, options):
@@ -767,7 +938,8 @@ def _run_pipeline(job_id, ids, options):
                     ref_images = load_reference_images()
 
             except Exception as e:
-                _log(job_id, f"  FEHLER: {e}")
+                import traceback
+                _log(job_id, f"  FEHLER: {e}\n{traceback.format_exc()}")
 
             job["processed"] = i + 1
 
@@ -784,22 +956,35 @@ def _run_pipeline(job_id, ids, options):
 
 def _handle_review_response(job_id, resp, result, addr, run_config):
     """Process review response: save to DB, handle flags, hot-reload refs."""
+    _log(job_id, f"  Review response: action={resp.get('action') if resp else 'None'}")
     if resp and resp.get("action") == "accept":
         edited = resp.get("fields", {})
         for k, v in edited.items():
             if k in result:
                 try:
-                    if isinstance(result[k], float): result[k] = float(v)
-                    elif isinstance(result[k], int): result[k] = int(v)
-                    elif isinstance(result[k], bool): result[k] = v.lower() in ("true", "1", "yes", "ja")
-                    else: result[k] = v
+                    result[k] = _coerce_review_value(result[k], v)
                 except (ValueError, TypeError):
                     result[k] = v
 
         plz = addr.get("plz")
         country = addr.get("country", "DE")
-        write_vision_result(engine, addr["address_id"], plz, country, result, run_config,
-                            store_blob=False, image=None)
+        _log(job_id, f"  write_vision_result: aid={addr.get('address_id')}, plz={plz}, country={country}")
+        try:
+            write_vision_result(engine, addr["address_id"], plz, country, result, run_config,
+                                store_blob=False, image=None)
+            _log(job_id, "  -> Status auf 2 gesetzt")
+        except Exception as e:
+            import traceback
+
+            lengths = {
+                key: len(val)
+                for key, val in result.items()
+                if isinstance(val, str)
+            }
+            _log(job_id, f"  FEHLER bei write_vision_result: {type(e).__name__}: {e}")
+            if lengths:
+                _log(job_id, f"  String-Längen: {json.dumps(lengths, ensure_ascii=False, sort_keys=True)}")
+            _log(job_id, traceback.format_exc())
 
         flags = {}
         if resp.get("is_reference"): flags["is_reference"] = 1
@@ -846,6 +1031,21 @@ def api_generate_status(job_id):
         "total": job["total"],
         "pending_review": job["pending_review"],
     })
+
+
+@app.route("/api/generate/fulllog/<job_id>")
+def api_generate_fulllog(job_id):
+    """Debug: full job log without cursor."""
+    job = jobs.get(job_id)
+    if not job:
+        return jsonify({"error": "job not found"}), 404
+    return Response(job["log"], mimetype="text/plain")
+
+
+@app.route("/api/generate/jobs")
+def api_generate_jobs():
+    """Debug: list all jobs."""
+    return jsonify({jid: {"status": j["status"], "processed": j["processed"], "total": j["total"]} for jid, j in jobs.items()})
 
 
 @app.route("/api/generate/review", methods=["POST"])
