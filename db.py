@@ -109,11 +109,17 @@ def ensure_vision_columns(engine, config):
     with engine.begin() as conn:
         existing_cols = {r[0] for r in conn.execute(text("SHOW COLUMNS FROM pv_dach")).fetchall()}
 
+        # Column type info for migration check
+        col_types = {r[0]: str(r[1]) for r in conn.execute(text("SHOW COLUMNS FROM pv_dach")).fetchall()}
+
         for key, spec in questions.items():
-            col_type = shared.TYPE_MAP.get(spec["type"], "VARCHAR(255)")
+            col_type = shared.TYPE_MAP.get(spec["type"], "TEXT")
             if key not in existing_cols:
                 conn.execute(text(f"ALTER TABLE pv_dach ADD COLUMN {key} {col_type} NULL"))
                 print(f"Migration: Spalte '{key}' ({col_type}) hinzugefügt")
+            elif spec["type"] == "string" and "varchar" in col_types.get(key, "").lower():
+                conn.execute(text(f"ALTER TABLE pv_dach MODIFY COLUMN {key} TEXT"))
+                print(f"Migration: Spalte '{key}' VARCHAR → TEXT")
             elif shared.VERBOSE:
                 print(f"  [VERBOSE] Vision-Spalte '{key}' ({col_type}) existiert bereits")
 

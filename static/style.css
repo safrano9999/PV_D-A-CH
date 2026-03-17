@@ -39,6 +39,26 @@ nav .logo {
   color: var(--accent);
   text-decoration: none;
 }
+/* Floating Save Toast */
+.save-toast {
+  position: fixed;
+  bottom: 1.5rem;
+  left: 1.5rem;
+  z-index: 9990;
+  display: flex;
+  align-items: center;
+  animation: slideUp 0.3s ease;
+}
+.save-toast-btn {
+  font-size: 0.9rem;
+  padding: 0.6rem 1.4rem;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+  border-radius: 10px;
+}
+@keyframes slideUp {
+  from { transform: translateY(40px); opacity: 0; }
+  to   { transform: translateY(0); opacity: 1; }
+}
 nav a {
   color: var(--text-dim);
   text-decoration: none;
@@ -450,6 +470,68 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   .btn-group { flex-wrap: wrap; }
   .verbose-panel { max-height: 200px; font-size: 0.72rem; }
 }
+
+/* Model Chain List */
+.model-chain-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mc-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: grab;
+  transition: all 0.15s;
+  user-select: none;
+}
+.mc-item:hover { border-color: var(--accent); }
+.mc-item:active { cursor: grabbing; }
+.mc-badge {
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  white-space: nowrap;
+  min-width: 70px;
+  text-align: center;
+}
+.mc-default { background: var(--accent); color: #fff; }
+.mc-fallback { background: var(--border); color: var(--text-dim); }
+.mc-name {
+  flex: 1;
+  font-size: 0.82rem;
+  font-family: monospace;
+  word-break: break-all;
+}
+.mc-controls {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.mc-btn {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+  padding: 0;
+}
+.mc-btn:hover { background: var(--bg); color: var(--text); border-color: var(--accent); }
+.mc-remove:hover { color: var(--danger); border-color: var(--danger); }
 
 @media (max-width: 480px) {
   nav a { padding: 0.3rem 0.5rem; font-size: 0.8rem; }

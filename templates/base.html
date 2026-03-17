@@ -37,7 +37,14 @@
     </div>
   </div>
 
+  <!-- Floating Save Button (appears on change) -->
+  <div id="save-toast" class="save-toast" style="display:none;">
+    <button class="btn btn-primary save-toast-btn" onclick="saveDefaults()">Save as Default</button>
+  </div>
+
   <script>
+  let _settingsChanged = false;
+
   function toggleVerbose() {
     const sw = document.getElementById('verbose-switch');
     const body = document.getElementById('verbose-body');
@@ -52,6 +59,82 @@
   function copyLog() {
     navigator.clipboard.writeText(document.getElementById('session-log').textContent);
   }
+
+  function markDirty() {
+    if (_settingsChanged) return;
+    _settingsChanged = true;
+    document.getElementById('save-toast').style.display = 'flex';
+  }
+
+  // Store page defaults in localStorage whenever they change
+  function _persistPageDefaults() {
+    if (typeof getPageDefaults !== 'function') return;
+    const page = document.body.dataset.page || '{{ active }}';
+    const data = getPageDefaults();
+    localStorage.setItem('pv_defaults_' + page, JSON.stringify(data));
+  }
+
+  function saveDefaults() {
+    // Collect current page + all cached page defaults
+    _persistPageDefaults();
+    const merged = {};
+    ['osm', 'generate', 'vision'].forEach(page => {
+      try {
+        const cached = JSON.parse(localStorage.getItem('pv_defaults_' + page) || '{}');
+        // Deep merge: imagery and vision sections
+        for (const [k, v] of Object.entries(cached)) {
+          if (typeof v === 'object' && !Array.isArray(v) && merged[k] && typeof merged[k] === 'object') {
+            Object.assign(merged[k], v);
+          } else {
+            merged[k] = v;
+          }
+        }
+      } catch(e) {}
+    });
+
+    appendLog('Sending: ' + JSON.stringify(merged, null, 2));
+    const btn = document.querySelector('.save-toast-btn');
+    btn.textContent = 'Speichert...';
+    btn.disabled = true;
+
+    fetch('/api/save_defaults', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(merged)
+    }).then(r => r.json()).then(data => {
+      if (data.status === 'ok') {
+        appendLog('Defaults gespeichert in ' + (data.file || 'TOML'));
+        if (data.changes) data.changes.forEach(c => appendLog(c));
+        btn.textContent = 'Gespeichert!';
+        btn.style.background = 'var(--success)';
+        setTimeout(() => {
+          document.getElementById('save-toast').style.display = 'none';
+          btn.textContent = 'Save as Default';
+          btn.style.background = '';
+          btn.disabled = false;
+          _settingsChanged = false;
+        }, 1500);
+      } else {
+        appendLog('Fehler: ' + (data.error || 'unbekannt'));
+        btn.textContent = 'Save as Default';
+        btn.disabled = false;
+      }
+    }).catch(e => {
+      appendLog('Save-Fehler: ' + e);
+      btn.textContent = 'Save as Default';
+      btn.disabled = false;
+    });
+  }
+
+  // Auto-detect changes on inputs/selects/checkboxes
+  document.addEventListener('DOMContentLoaded', () => {
+    document.body.addEventListener('change', e => {
+      if (e.target.matches('input, select, textarea')) { markDirty(); _persistPageDefaults(); }
+    });
+    document.body.addEventListener('input', e => {
+      if (e.target.matches('input[type="range"], input[type="number"], input[type="text"], textarea')) { markDirty(); _persistPageDefaults(); }
+    });
+  });
   </script>
   {% block scripts %}{% endblock %}
 </body>

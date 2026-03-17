@@ -131,5 +131,11 @@ function loadStats() {
 }
 
 loadStats();
+
+function getPageDefaults() {
+  return {
+    plz_sleep: parseInt(document.getElementById('plz-sleep').value) || 0,
+  };
+}
 </script>
 {% endblock %}
