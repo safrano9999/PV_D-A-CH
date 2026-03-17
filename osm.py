@@ -257,3 +257,9 @@ def import_osm(engine, plz, country, address_elements, building_ways, config):
                 neu += 1
 
     print(f"{neu + aktualisiert} Adressen importiert ({neu} neu, {aktualisiert} upgrades), {skip_muell} Müll-Nodes, {skip_exists} Duplikate übersprungen")
+
+
+def osm_import(engine, plz, country, config):
+    """Backward-compatible entrypoint used by the WebUI streaming import."""
+    address_elements, building_ways = fetch_osm(plz, country)
+    return import_osm(engine, plz, country, address_elements, building_ways, config)
