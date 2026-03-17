@@ -1,0 +1,36 @@
+services:
+  mariadb:
+    image: docker.io/mariadb:11
+    container_name: pv-dach-mariadb
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: ${DB_NAME:-pv_dach}
+      MARIADB_USER: ${DB_USER:-pv_dach}
+      MARIADB_PASSWORD: ${DB_PASSWORD:-pv_dach}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:-root}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mariadb_data:/var/lib/mysql
+
+  pv-dach:
+    build:
+      context: .
+    container_name: pv-dach-app
+    restart: unless-stopped
+    depends_on:
+      - mariadb
+    env_file:
+      - .PV_D-A-CHenv
+    environment:
+      PORT: 8080
+      DB_HOST: mariadb:3306
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./output:/app/output
+      - ./qgis_output:/app/qgis_output
+      - ./.qgis-home:/app/.qgis-home
+
+volumes:
+  mariadb_data:

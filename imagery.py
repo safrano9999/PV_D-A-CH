@@ -555,7 +555,7 @@ def fetch_image_direct_clean(lat, lon, source_cfg, imagery_cfg):
 
 
 def fetch_image_qgis(lat, lon, source_cfg, imagery_cfg, output_path, geometry_wkt=None, housenumber=None):
-    """Führt PyQGIS-Script im Container aus. Rendert zwei Bilder (clean + overlay) nebeneinander."""
+    """Führt PyQGIS-Script lokal oder via podman/docker aus. Rendert zwei Bilder (clean + overlay) nebeneinander."""
     radius = imagery_cfg.get("edge", 120) / 2
     size = imagery_cfg["image_size"]
     url = source_cfg["url"]
@@ -681,10 +681,7 @@ combined.save("/data/qgis_output/{output_path}")
 print(f"OK: /data/qgis_output/{output_path}")
 app.exitQgis()
 """
-    result = subprocess.run(
-        ["podman", "exec", "qgis", "python3", "-c", script],
-        capture_output=True, text=True, timeout=120,
-    )
+    result = _run_qgis_script(script)
     if shared.VERBOSE:
         if result.stdout.strip():
             print(f"  [VERBOSE] QGIS stdout: {result.stdout.strip()}")
@@ -696,6 +693,44 @@ app.exitQgis()
 
     local_path = Path("qgis_output") / output_path
     return Image.open(local_path)
+
+
+def _run_qgis_script(script):
+    """Run embedded PyQGIS script locally, via podman, or via docker."""
+    commands = [
+        ["python3", "-c", script],
+        ["podman", "exec", "qgis", "python3", "-c", script],
+        ["docker", "exec", "qgis", "python3", "-c", script],
+    ]
+
+    last_result = None
+    last_error = None
+
+    for cmd in commands:
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if result.returncode == 0:
+                if shared.VERBOSE:
+                    print(f"  [VERBOSE] QGIS-Runner OK: {' '.join(cmd[:3])}")
+                return result
+            last_result = result
+            if shared.VERBOSE:
+                stderr = result.stderr.strip().splitlines()[:5]
+                preview = " | ".join(stderr) if stderr else "ohne stderr"
+                print(f"  [VERBOSE] QGIS-Runner fehlgeschlagen: {' '.join(cmd[:3])} → {preview}")
+        except FileNotFoundError as e:
+            last_error = e
+            if shared.VERBOSE:
+                print(f"  [VERBOSE] QGIS-Runner nicht gefunden: {' '.join(cmd[:2])}")
+
+    if last_result is not None:
+        return last_result
+    raise RuntimeError(f"Kein QGIS-Runner verfügbar: {last_error}")
 
 
 def _stamp_number(image, number):

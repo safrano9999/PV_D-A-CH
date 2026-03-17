@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import os
 import threading
 import uuid
 from datetime import datetime
@@ -1082,4 +1083,6 @@ def api_generate_stop():
 # ─── Main ────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)
+    configured_port = config.get("webui", {}).get("port", 5000)
+    port = int(os.environ.get("PORT", configured_port))
+    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)

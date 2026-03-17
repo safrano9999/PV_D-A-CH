@@ -2,8 +2,16 @@
 
 # limit = 0  # hebt das Limit auf (alle Datensätze)
 limit = 5
+rescan = false
+auto = false
+sleep = 0
+do_imagery = true
+do_vision = true
 
 plz_sleep = 0  # Pause in Sekunden zwischen PLZ-Schleifen (0 = keine Pause)
+
+[webui]
+port = 5000
 
 [osm]
 # Zusätzliche OSM-Tags die importiert werden (komma-getrennt)
@@ -15,24 +23,27 @@ include_in_vision = false
 
 [imagery]
 zoom = 19
-edge = 180            # Kantenlänge des Bildausschnitts in Metern (edge x edge)
+edge = 180
 image_size = 768
 tile_request_timeout = 10
 tile_rate_limit = 2
-overlay = true       # Gebäudepolygon + Hausnummer ins Bild zeichnen
+overlay = true
+plain = false
 double = true        # Zwei Bilder nebeneinander (overlay links, clean rechts). Nur wenn overlay = true.
-savepic = true       # Bild als Datenblatt speichern (Sat oben, weiße Fläche unten mit allen Daten)
-crop = true          # 1:1 Crop des Gebäudes auf weißer 768x768 Leinwand (braucht Polygon)
-calibration = true   # Sportplatz-Kalibrierbild mitschicken (braucht calibration.py)
+savepic = true
+crop = false
+calibration = true
 
+overlay_crop = false
+plain_crop = false
 [vision]
-model = "anthropic/claude-opus-4-6"
-fallback_models = []
+model = "xai/grok-2-vision-latest"
+fallback_models = ["xai/grok-code-fast-1", "anthropic/claude-opus-4-6"]
 max_retries = 3
 request_timeout = 30
 batch_size = 10
 include_certainty = true
-store_image_blob = false
+store_image_blob = true
 
 system_instruction = """
 Du bist ein Experte für Gebäude- und Dachanalyse anhand von Satellitenbildern.
