@@ -30,16 +30,26 @@ TYPE_MAP = {
     "float": "FLOAT",
     "int": "INT",
     "bool": "TINYINT(1)",
-    "string": "VARCHAR(255)",
+    "string": "TEXT",
 }
 
 
 # ─── Env / DB ────────────────────────────────────────────────────────
 
 
+def get_merged_env():
+    """Merge runtime env with optional local env file.
+    Priority: os.environ wins, .PV_D-A-CHenv fills missing values."""
+    merged = dict(dotenv_values(ENV_FILE))
+    for key, value in os.environ.items():
+        if value:
+            merged[key] = value
+    return merged
+
+
 def load_env():
     import sys
-    env = dotenv_values(ENV_FILE)
+    env = get_merged_env()
     required = ("DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME")
     missing = [k for k in required if not env.get(k)]
     if missing:
@@ -135,10 +145,10 @@ def get_map_source(plz, country):
 
 
 def load_api_keys():
-    """Lädt API-Keys aus .PV_D-A-CHenv in os.environ für LiteLLM.
+    """Lädt API-Keys aus gemergter Env-Sicht in os.environ für LiteLLM.
     Unterstützt Key-Rotation: ANTHROPIC_API_KEY, ANTHROPIC_API_KEY_2, _3, ..."""
     global PROVIDER_KEYS, KEY_INDEX
-    env = dotenv_values(ENV_FILE)
+    env = get_merged_env()
 
     loaded = []
     for k, v in env.items():
@@ -171,6 +181,130 @@ def load_api_keys():
             print(f"  [VERBOSE] Key-Rotation aktiv: {multi}")
         present = [f"{p}({len(ks)})" for p, ks in PROVIDER_KEYS.items()]
         print(f"  [VERBOSE] Provider: {', '.join(present) if present else 'keine'}")
+
+
+# ─── Model Discovery ─────────────────────────────────────────────
+
+
+_ENV_TO_PROVIDER = {"google": "gemini"}
+
+_NON_LLM_KEYS = frozenset({
+    "OSM_API_TOKEN", "VISION_API_TOKEN", "TILE_PROVIDER_API_TOKEN",
+})
+
+_SKIP_PATTERNS = ("embed", "tts", "dall-e", "whisper", "moderat", "audio",
+                  "realtime", "image", "search", "computer", "live")
+
+
+def _parse_providers_from_env(env=None):
+    """Scan merged env for *_API_KEY entries → {provider: primary_key}."""
+    env = env or get_merged_env()
+    providers = {}
+    for key, value in env.items():
+        if not key.endswith("_API_KEY") or not value:
+            continue
+        if key in _NON_LLM_KEYS:
+            continue
+        raw = key.removesuffix("_API_KEY").lower()
+        provider = _ENV_TO_PROVIDER.get(raw, raw)
+        providers[provider] = value
+    return providers
+
+
+def _get_models_for_provider(provider):
+    """Get chat models for a provider via litellm registry."""
+    try:
+        import litellm
+        all_models = litellm.models_by_provider.get(provider, [])
+        prefix = f"{provider}/"
+        bare = [m[len(prefix):] if m.startswith(prefix) else m for m in all_models]
+        known = set(litellm.model_cost.keys())
+        chat = [m for m in bare if f"{provider}/{m}" in known or m in known]
+        return sorted(m for m in chat if not any(s in m.lower() for s in _SKIP_PATTERNS))
+    except Exception:
+        return []
+
+
+def get_kilocode_models(api_key):
+    """Fetch available models from Kilo.ai API."""
+    try:
+        import urllib.request
+        import json
+        req = urllib.request.Request(
+            "https://api.kilo.ai/api/gateway/models",
+            headers={"Authorization": f"Bearer {api_key}"}
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read())
+        models = []
+        for m in (data.get("data", data) if isinstance(data, dict) else data):
+            model_id = m.get("id", "") if isinstance(m, dict) else str(m)
+            if model_id:
+                models.append(model_id)
+        return sorted(m for m in models if not any(s in m.lower() for s in _SKIP_PATTERNS))
+    except Exception:
+        return []
+
+
+def get_ollama_models():
+    """Detect Ollama models via podman/docker/local."""
+    import subprocess
+    for cmd in [["podman", "exec", "ollama", "ollama", "list"],
+                ["docker", "exec", "ollama", "ollama", "list"],
+                ["ollama", "list"]]:
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+            if result.returncode != 0:
+                continue
+            models = [line.split()[0] for line in result.stdout.strip().splitlines()[1:] if line.split()]
+            if models:
+                return sorted(models)
+        except Exception:
+            pass
+    return []
+
+
+def build_model_registry():
+    """Build {provider: [model1, model2, ...]} from env keys + ollama + kilocode.
+    Calls load_api_keys() first to ensure env is populated."""
+    load_api_keys()
+
+    registry = {}
+    providers = _parse_providers_from_env(get_merged_env())
+
+    for provider, api_key in providers.items():
+        if provider == "kilocode":
+            models = get_kilocode_models(api_key)
+            if models:
+                registry["kilocode"] = models
+            continue
+        models = _get_models_for_provider(provider)
+        if models:
+            registry[provider] = models
+
+    # Ollama (local)
+    ollama = get_ollama_models()
+    if ollama:
+        registry["ollama"] = ollama
+
+    if VERBOSE:
+        for p, ms in registry.items():
+            print(f"  [VERBOSE] {p}: {len(ms)} models")
+
+    return registry
+
+
+def rotate_key(provider):
+    """Rotate to next API key for provider. Returns (new_key, key_num, total) or None."""
+    keys = PROVIDER_KEYS.get(provider, [])
+    if len(keys) <= 1:
+        return None
+    nxt = KEY_INDEX.get(provider, 0) + 1
+    if nxt >= len(keys):
+        return None
+    KEY_INDEX[provider] = nxt
+    os.environ[f"{provider.upper()}_API_KEY"] = keys[nxt]
+    return keys[nxt], nxt + 1, len(keys)
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────

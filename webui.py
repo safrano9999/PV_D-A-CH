@@ -876,7 +876,7 @@ def _run_pipeline(job_id, ids, options):
                     _log(job_id, f"  Vision-Call ({run_config['vision']['model']})...")
                     _log(job_id, f"  Panels: {len(rafael.panels)} ({sum(1 for p in rafael.panels if p['is_quarter'])}Q + {sum(1 for p in rafael.panels if not p['is_quarter'])}F)")
 
-                    result = analyze_image_vision(
+                    result, used_model = analyze_image_vision(
                         grid_img, run_config,
                         calibration_info=cal_info if do_imagery and cal_img else None,
                         crop_info=crop_info if do_imagery and crop_raw else None,
@@ -891,7 +891,16 @@ def _run_pipeline(job_id, ids, options):
                     _log(job_id, "  OK")
 
                     # Render results + legend onto image
-                    display_img = rafael.render_results(grid_img, result)
+                    display_img = rafael.render_results(
+                        grid_img,
+                        result,
+                        metadata={
+                            "timestamp": datetime.now().strftime("%d.%m.%Y %H:%M:%S"),
+                            "model": used_model or run_config["vision"]["model"],
+                            "map_source_name": source_cfg.get("name", ""),
+                            "map_source_url": source_cfg.get("url", ""),
+                        },
+                    )
 
                     # Savepic
                     if savepic:
@@ -1073,4 +1082,4 @@ def api_generate_stop():
 # ─── Main ────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True, threaded=True)
+    app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)

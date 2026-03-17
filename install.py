@@ -8,6 +8,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 VENV = HERE / "venv"
 REQ = HERE / "requirements.txt"
+QGIS_HOME = HERE / ".qgis-home"
 
 # Packages die bei jedem Lauf upgegradet werden
 ALWAYS_UPGRADE = ["litellm"]
@@ -41,6 +42,10 @@ def main():
     # 4. Immer-Update-Pakete upgraden
     print(f"\nUpgrade: {', '.join(ALWAYS_UPGRADE)} …")
     run([pip, "install", "--upgrade", *ALWAYS_UPGRADE, "--quiet"])
+
+    # 5. Headless-QGIS-Home für Container-Mounts vorbereiten
+    QGIS_HOME.mkdir(parents=True, exist_ok=True)
+    print(f"\nQGIS Home bereit: {QGIS_HOME}")
 
     print("\n✔ Fertig. Starten mit:")
     print(f"  python3 PV_D-A-CH.py --help")

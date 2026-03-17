@@ -235,10 +235,10 @@ def run_vision_pipeline(engine, args, config):
                 print(f"  [VERBOSE] Grid: {len(grid_panels)} Kacheln, {grid_image.size[0]}x{grid_image.size[1]}px")
 
             # Vision-Analyse — EIN Bild
-            result = analyze_image_vision(grid_image, config, osm_context=osm_context,
-                                          calibration_info=calibration_info,
-                                          crop_info=crop_info,
-                                          extra_image_labels=grid_labels if grid_labels else None)
+            result, used_model = analyze_image_vision(grid_image, config, osm_context=osm_context,
+                                                      calibration_info=calibration_info,
+                                                      crop_info=crop_info,
+                                                      extra_image_labels=grid_labels if grid_labels else None)
             if result is None:
                 print(f"  ✘ Vision-Analyse fehlgeschlagen")
                 fehler += 1
@@ -249,6 +249,8 @@ def run_vision_pipeline(engine, args, config):
 
             if shared.VERBOSE:
                 print(f"  [VERBOSE] Vision-Ergebnis: {json.dumps(result, ensure_ascii=False, indent=2)}")
+                if used_model:
+                    print(f"  [VERBOSE] Verwendetes Modell: {used_model}")
 
             # Datenblatt speichern (immer bei interactive, sonst nach Config)
             datasheet_path = None

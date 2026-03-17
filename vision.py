@@ -1,6 +1,7 @@
 """Vision: Prompt-Bau, LiteLLM-Analyse, Roof Slope Correction."""
 
 import json
+import os
 
 import litellm
 
@@ -85,7 +86,7 @@ def build_prompt(config, calibration_info=None, crop_info=None,
 def analyze_image_vision(image, config, osm_context=None,
                          calibration_info=None, crop_info=None,
                          extra_image_labels=None):
-    """Sendet EIN Grid-Bild an LiteLLM Vision-Modell. Gibt geparsten JSON-Dict zurück oder None.
+    """Sendet EIN Grid-Bild an LiteLLM Vision-Modell. Gibt (result_dict, used_model) oder (None, None) zurück.
     Das Bild enthält alle Panels (clean, overlay, calibration, references, crop) als nummerierte Kacheln.
     extra_image_labels: Liste von (label_str, nummer) für die Panels ab ③."""
     vision_cfg = config["vision"]
@@ -136,16 +137,24 @@ def analyze_image_vision(image, config, osm_context=None,
                         key_info = f" [key {idx+1}/{len(keys)}]"
                     print(f"  [VERBOSE] → {model}{key_info} (Versuch {attempt+1}/{vision_cfg.get('max_retries', 3)})")
 
-                # Key-Rotation: aktuellen Key für den Provider mitgeben
+                # Call-Kwargs mit Provider-spezifischem Routing
                 call_kwargs = {
                     "model": model,
                     "messages": messages,
                     "timeout": vision_cfg["request_timeout"],
                 }
-                keys = shared.PROVIDER_KEYS.get(provider, [])
-                if keys:
-                    idx = shared.KEY_INDEX.get(provider, 0)
-                    call_kwargs["api_key"] = keys[idx]
+
+                if model.startswith("ollama/"):
+                    call_kwargs["api_base"] = "http://localhost:11434"
+                elif model.startswith("kilocode/"):
+                    call_kwargs["model"] = f"openai/{model.split('/', 1)[1]}"
+                    call_kwargs["api_base"] = "https://api.kilo.ai/api/gateway/"
+                    call_kwargs["api_key"] = os.environ.get("KILOCODE_API_KEY", "")
+                else:
+                    keys = shared.PROVIDER_KEYS.get(provider, [])
+                    if keys:
+                        idx = shared.KEY_INDEX.get(provider, 0)
+                        call_kwargs["api_key"] = keys[idx]
 
                 response = litellm.completion(**call_kwargs)
                 content = response.choices[0].message.content
@@ -162,7 +171,7 @@ def analyze_image_vision(image, config, osm_context=None,
                 if module_count is not None:
                     result["potential_kwp"] = round(module_count * 430 / 1000, 2)
 
-                return result
+                return result, model
             except json.JSONDecodeError as e:
                 print(f"  ⚠ {model} JSON-Parse-Fehler (Versuch {attempt+1}): {e}")
                 continue
@@ -180,7 +189,7 @@ def analyze_image_vision(image, config, osm_context=None,
                 continue
         print(f"  ✘ {model} aufgegeben")
 
-    return None
+    return None, None
 
 
 def apply_roof_slope_correction(result, config):

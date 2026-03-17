@@ -89,7 +89,7 @@ class Rafael:
 
         return grid
 
-    def render_results(self, grid_img, results, questions=None):
+    def render_results(self, grid_img, results, questions=None, metadata=None):
         """Rendert Antworten + Legende unter das Grid-Bild. Returns neues PIL.Image."""
         font, font_bold, font_small = self._get_fonts()
         img_w = grid_img.size[0]
@@ -111,7 +111,22 @@ class Rafael:
         for p in self.panels:
             legend_lines.append(f"{p['num']}: {p['label']}")
 
-        total_lines = len(answer_lines) + len(legend_lines) + 3  # headers + spacing
+        meta_lines = []
+        if metadata:
+            if metadata.get("timestamp"):
+                meta_lines.append(f"Zeit: {metadata['timestamp']}")
+            if metadata.get("model"):
+                meta_lines.append(f"Modell: {metadata['model']}")
+            if metadata.get("map_source_name"):
+                meta_lines.append(f"Kartenquelle: {metadata['map_source_name']}")
+            if metadata.get("map_source_url"):
+                meta_lines.extend(self._wrap_line(
+                    f"URL: {metadata['map_source_url']}",
+                    img_w - padding * 2,
+                    font_small,
+                ))
+
+        total_lines = len(answer_lines) + len(legend_lines) + len(meta_lines) + 5
         block_h = padding + total_lines * line_h + padding
 
         new_h = grid_img.size[1] + block_h
@@ -143,6 +158,14 @@ class Rafael:
             draw.text((padding, y), f"{num_str}:", fill=(255, 50, 50), font=font_bold)
             draw.text((padding + 30, y), rest.strip(), fill=(60, 60, 60), font=font_small)
             y += line_h
+
+        if meta_lines:
+            y += line_h // 2
+            draw.text((padding, y), "Metadaten", fill=(40, 40, 40), font=font_bold)
+            y += line_h
+            for line in meta_lines:
+                draw.text((padding, y), line, fill=(60, 60, 60), font=font_small)
+                y += line_h
 
         return result_img
 
@@ -216,6 +239,24 @@ class Rafael:
             font_bold = font
             font_small = font
         return font, font_bold, font_small
+
+    def _wrap_line(self, text, max_width, font):
+        dummy = Image.new("RGB", (1, 1))
+        draw = ImageDraw.Draw(dummy)
+        words = text.split()
+        lines = []
+        current = ""
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            bbox = draw.textbbox((0, 0), candidate, font=font)
+            if bbox[2] > max_width and current:
+                lines.append(current)
+                current = word
+            else:
+                current = candidate
+        if current:
+            lines.append(current)
+        return lines or [text]
 
     def _calc_layout(self, n):
         """Berechnet cols x rows für n Kacheln. Leicht breit (Richtung 16:9)."""
