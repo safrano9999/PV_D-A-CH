@@ -1,0 +1,64 @@
+# Vision Questions – managed by WebUI
+
+[questions.roof_area_total_sqm]
+name = "roof_area_total_sqm"
+type = "float"
+active = true
+certainty = true
+question = "Schätze die Gesamtdachfläche des Gebäudes in Quadratmetern. Nutze die Bildskala als Referenz."
+
+[questions.roof_area_reasoning]
+name = "roof_area_reasoning"
+type = "string"
+active = true
+certainty = true
+question = "Erkläre kurz, wie du alle Referenzbilder und die Erklärungen und Werte dazu intelligent genutzt hast, um die gefragte Fläche präzise zu ermitteln."
+
+[questions.roof_area_usable_sqm]
+name = "roof_area_usable_sqm"
+type = "float"
+active = true
+certainty = true
+question = "Schätze die nutzbare PV-Fläche in Quadratmetern. Abzüge: Hindernisse (Kamine, Dachfenster, Gauben, Antennen), Dachrand (mind. 50cm), verschattete Bereiche, zu steile oder ungünstig ausgerichtete Teilflächen."
+
+[questions.potential_module_count]
+name = "potential_module_count"
+type = "int"
+active = true
+certainty = true
+question = "Wie viele Standard-PV-Module (1.8m x 1.1m, Mindestabstand 20mm zwischen Modulen, 50cm Abstand zum Dachrand) passen auf die nutzbare Fläche? Berücksichtige die Dachform und -neigung."
+
+[questions.pv_present]
+name = "pv_present"
+type = "bool"
+active = true
+certainty = true
+question = "Ist Photovoltaik (PV) auf dem Dach installiert? Solarthermie ist KEIN PV."
+
+[questions.roof_type]
+name = "roof_type"
+type = "string"
+active = true
+certainty = true
+question = "Welcher Dachtyp: flat, satteldach, pultdach, walmdach, mansarddach, satteldach_steil?"
+
+[questions.building_type]
+name = "building_type"
+type = "string"
+active = true
+certainty = true
+question = "Welcher dieser Begriffe trifft auf das Objekt zu: Einfamilienhaus, Doppelhaushälfte, Reihenhaus, Mehrfamilienhaus, Wohnblock, Scheune, Stall, Fabrikanlage, Lagerhalle, Werkstatt, Gewerbegebäude, Bürogebäude, Altbau, Neubau, Bungalow, Hochhaus, Kirche, öffentliches Gebäude, Schule, Kindergarten, Sporthalle, Garage, Carport, Gartenhaus, Supermarkt, Tankstelle."
+
+[questions.dominant_orientation]
+name = "dominant_orientation"
+type = "string"
+active = true
+certainty = true
+question = "Hauptausrichtung der größten nutzbaren Dachfläche: N, S, E, W, NE, NW, SE, SW oder flat (bei Flachdach)."
+
+[questions.shading_score]
+name = "shading_score"
+type = "float"
+active = true
+certainty = true
+question = "Verschattungsgrad des Dachs durch umliegende Gebäude, Bäume oder Geländeerhebungen. 0.0 = keine erkennbare Verschattung, 1.0 = Dach komplett im Schatten."

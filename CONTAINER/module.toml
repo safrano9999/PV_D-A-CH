@@ -1,0 +1,245 @@
+schema_version = 1
+
+[module]
+name = "pvdach"
+catalog = "private.list"
+kind = "repo"
+source = "https://github.com/safrano9999/PV_D-A-CH.git"
+target_dir = "PV_D-A-CH"
+env_ref = "CONTAINER/env_example"
+runtime_ref = "runtime.toml"
+description = "PV_D-A-CH private service"
+default_selected = true
+
+[[ports]]
+internal = 8080
+publish_default = true
+description = "PV_D-A-CH HTTP"
+
+[[env]]
+key = "PV_DACH_PORT"
+default = "8080"
+description = "PV_D-A-CH service port"
+aliases = ["APP_PORT", "PORT"]
+
+[[env]]
+key = "DB_BACKEND"
+default = "mysql"
+description = "mysql or postgres"
+shared_group = "db_backend"
+
+[[env]]
+key = "DB_HOST"
+default = "127.0.0.1"
+description = "DB host"
+shared_group = "db_host"
+
+[[env]]
+key = "DB_PORT"
+default = ""
+description = "DB port"
+shared_group = "db_port"
+default_from = "DB_BACKEND"
+default_map = { mysql = "3306", postgres = "5432" }
+
+[[env]]
+key = "DB_USER"
+default = "pv_dach"
+description = "DB user"
+shared_group = "db_user"
+
+[[env]]
+key = "DB_PASSWORD"
+default = ""
+description = "DB password"
+shared_group = "db_password"
+
+[[env]]
+key = "DB_NAME"
+default = "pv_dach"
+description = "DB name"
+shared_group = "db_name"
+
+[[env]]
+key = "OPENAI_API_BASE"
+default = ""
+description = "OpenAI-compatible endpoint"
+shared_group = "litellm_base"
+aliases = ["OPENAI_BASE_URL", "OPENAI_URL"]
+
+[[env]]
+key = "OPENAI_API_KEY"
+default = ""
+description = "OpenAI/LiteLLM bearer token"
+shared_group = "litellm_api_key"
+
+[[env]]
+key = "OLLAMA_API_BASE"
+default = "ollama"
+description = "Local litellm backend"
+shared_group = "ollama_api_base"
+when_litellm_mode = "local"
+
+[[env]]
+key = "OSM_API_TOKEN"
+default = ""
+description = "OSM API token"
+shared_group = "osm_api_token"
+
+[[env]]
+key = "VISION_API_TOKEN"
+default = ""
+description = "Vision API token"
+shared_group = "vision_api_token"
+
+[[env]]
+key = "TILE_PROVIDER_API_TOKEN"
+default = ""
+description = "Tile provider API token"
+shared_group = "tile_provider_api_token"
+
+[[env]]
+key = "GEMINI_API_KEY"
+default = ""
+description = "Gemini provider key"
+shared_group = "gemini_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "ANTHROPIC_API_KEY"
+default = ""
+description = "Anthropic provider key"
+shared_group = "anthropic_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "GROQ_API_KEY"
+default = ""
+description = "Groq provider key"
+shared_group = "groq_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "MISTRAL_API_KEY"
+default = ""
+description = "Mistral provider key"
+shared_group = "mistral_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "XAI_API_KEY"
+default = ""
+description = "xAI provider key"
+shared_group = "xai_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "KILOCODE_API_KEY"
+default = ""
+description = "KiloCode provider key"
+shared_group = "kilocode_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "COHERE_API_KEY"
+default = ""
+description = "Cohere provider key"
+shared_group = "cohere_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "DEEPSEEK_API_KEY"
+default = ""
+description = "DeepSeek provider key"
+shared_group = "deepseek_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "PERPLEXITY_API_KEY"
+default = ""
+description = "Perplexity provider key"
+shared_group = "perplexity_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "OPENROUTER_API_KEY"
+default = ""
+description = "OpenRouter provider key"
+shared_group = "openrouter_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "ZAI_API_KEY"
+default = ""
+description = "Z.AI provider key"
+shared_group = "zai_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "AZURE_OPENAI_API_KEY"
+default = ""
+description = "Azure OpenAI key"
+shared_group = "azure_openai_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "CEREBRAS_API_KEY"
+default = ""
+description = "Cerebras provider key"
+shared_group = "cerebras_api_key"
+when_litellm_mode = "local"
+
+[[env]]
+key = "GEMINI_API_KEY_2"
+default = ""
+description = "Gemini provider key rotation slot"
+shared_group = "gemini_api_key_2"
+when_litellm_mode = "local"
+
+[[env]]
+key = "OPENAI_API_KEY_2"
+default = ""
+description = "OpenAI key rotation slot"
+shared_group = "openai_api_key_2"
+when_litellm_mode = "local"
+
+[[env]]
+key = "ANTHROPIC_API_KEY_2"
+default = ""
+description = "Anthropic key rotation slot"
+shared_group = "anthropic_api_key_2"
+when_litellm_mode = "local"
+
+[[env]]
+key = "GROQ_API_KEY_2"
+default = ""
+description = "Groq key rotation slot"
+shared_group = "groq_api_key_2"
+when_litellm_mode = "local"
+
+[[env]]
+key = "MISTRAL_API_KEY_2"
+default = ""
+description = "Mistral key rotation slot"
+shared_group = "mistral_api_key_2"
+when_litellm_mode = "local"
+
+[[env]]
+key = "XAI_API_KEY_2"
+default = ""
+description = "xAI key rotation slot"
+shared_group = "xai_api_key_2"
+when_litellm_mode = "local"
+
+[[env]]
+key = "KILOCODE_API_KEY_2"
+default = ""
+description = "KiloCode key rotation slot"
+shared_group = "kilocode_api_key_2"
+when_litellm_mode = "local"
+
+[[env]]
+key = "DEFAULT_MODEL"
+default = "openai/gpt-5.4"
+description = "Unified model default"
+shared_group = "default_llm"

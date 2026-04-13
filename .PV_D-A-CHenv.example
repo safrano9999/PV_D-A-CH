@@ -1,0 +1,42 @@
+# PV D-A-CH environment example
+# Copy to .PV_D-A-CHenv and fill in real values.
+
+# Web UI
+PV_DACH_PORT=8080
+
+# Database backend: mysql or postgres
+DB_BACKEND=mysql
+
+# Optional: OpenAI-compatible HTTP endpoint instead of local litellm package.
+# If one of these URLs is set, install.py skips litellm and vision calls go over HTTP.
+OPENAI_API_BASE=
+OPENAI_API_KEY=
+
+# Database
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_USER=pv_dach
+DB_PASSWORD=change-me
+DB_NAME=pv_dach
+
+# Optional non-LLM service tokens
+OSM_API_TOKEN=
+VISION_API_TOKEN=
+TILE_PROVIDER_API_TOKEN=
+
+# LLM provider API keys
+GEMINI_API_KEY=
+ANTHROPIC_API_KEY=
+GROQ_API_KEY=
+MISTRAL_API_KEY=
+XAI_API_KEY=
+KILOCODE_API_KEY=
+
+# Optional key rotation slots
+GEMINI_API_KEY_2=
+OPENAI_API_KEY_2=
+ANTHROPIC_API_KEY_2=
+GROQ_API_KEY_2=
+MISTRAL_API_KEY_2=
+XAI_API_KEY_2=
+KILOCODE_API_KEY_2=

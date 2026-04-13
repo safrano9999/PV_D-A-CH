@@ -1,0 +1,470 @@
+{% extends "base.html" %}
+{% block title_extra %} – Vision{% endblock %}
+
+{% block content %}
+<h1 style="margin-bottom:1rem;">Vision Einstellungen</h1>
+
+<div class="grid-2">
+  <div>
+    <!-- Model Chain -->
+    <div class="card">
+      <h2>Modell-Kette</h2>
+      <p style="font-size:0.78rem; color:var(--text-dim); margin-bottom:0.75rem;">
+        Oberstes = Default. Darunter = Fallbacks bei Rate Limit.
+      </p>
+
+      <!-- Picker: Provider → Model (editable combo) -->
+      <div style="display:flex; gap:0.5rem; margin-bottom:0.75rem;">
+        <select id="mc-provider" onchange="updateModelPicker()" style="flex:1;"></select>
+        <div style="flex:2; position:relative;">
+          <input type="text" id="mc-model-input" list="mc-model-list" placeholder="Modell wählen oder eintippen"
+                 style="margin:0; width:100%; font-size:0.82rem; font-family:monospace;">
+          <datalist id="mc-model-list"></datalist>
+        </div>
+        <button class="btn btn-sm btn-success" onclick="addToChain()" title="Zur Kette hinzufügen">+</button>
+      </div>
+
+      <!-- Sortable list -->
+      <div id="model-chain" class="model-chain-list">
+        {% for m in model_chain %}
+        <div class="mc-item" data-model="{{ m }}">
+          <span class="mc-badge {% if loop.first %}mc-default{% else %}mc-fallback{% endif %}">
+            {{ 'Default' if loop.first else 'Fallback ' ~ loop.index0 }}
+          </span>
+          <span class="mc-name">{{ m }}</span>
+          <span class="mc-controls">
+            <button class="mc-btn" onclick="moveChainItem(this, -1)" title="Hoch">▲</button>
+            <button class="mc-btn" onclick="moveChainItem(this, 1)" title="Runter">▼</button>
+            <button class="mc-btn mc-remove" onclick="removeChainItem(this)" title="Entfernen">✕</button>
+          </span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Image switches -->
+    <div class="card">
+      <h2>Bildmodus</h2>
+
+      <div class="switch-row">
+        <label class="switch">
+          <input type="checkbox" id="sw-overlay" {% if imagery.get('overlay', true) %}checked{% endif %} onchange="enforceImageToggle('overlay')">
+          <span class="slider"></span>
+        </label>
+        <label>Overlay (Gebäude markiert)</label>
+      </div>
+      <div class="checkbox-row" id="opt-overlay-crop" style="padding-left:3.5rem;">
+        <input type="checkbox" id="sw-overlay-crop" {% if imagery.get('overlay_crop', imagery.get('crop', false)) %}checked{% endif %}>
+        <label for="sw-overlay-crop">Crop</label>
+      </div>
+
+      <div class="switch-row">
+        <label class="switch">
+          <input type="checkbox" id="sw-plain" {% if imagery.get('plain', true) %}checked{% endif %} onchange="enforceImageToggle('plain')">
+          <span class="slider"></span>
+        </label>
+        <label>Plain (Satellitenbild pur)</label>
+      </div>
+      <div class="checkbox-row" id="opt-plain-crop" style="padding-left:3.5rem;">
+        <input type="checkbox" id="sw-plain-crop" {% if imagery.get('plain_crop', imagery.get('crop', false)) %}checked{% endif %}>
+        <label for="sw-plain-crop">Crop</label>
+      </div>
+
+      <hr style="border-color:var(--border); margin:0.75rem 0;">
+
+      <div class="switch-row">
+        <label class="switch">
+          <input type="checkbox" id="sw-calibration" {% if imagery.get('calibration', true) %}checked{% endif %}>
+          <span class="slider"></span>
+        </label>
+        <label>Calibration</label>
+        <span class="cal-status {{ 'cal-ok' if cal_exists else 'cal-pending' }}" style="margin-left:auto;">
+          {{ 'Vorhanden' if cal_exists else 'Wird generiert' }}
+        </span>
+      </div>
+    </div>
+
+    <!-- LiteLLM params -->
+    <div class="card">
+      <h2>LiteLLM Parameter</h2>
+      <label>max_retries</label>
+      <input type="number" id="param-retries" value="{{ params.max_retries }}" min="0" max="10">
+      <label>request_timeout (s)</label>
+      <input type="number" id="param-timeout" value="{{ params.request_timeout }}" min="5" max="300">
+      <label>batch_size</label>
+      <input type="number" id="param-batch" value="{{ params.batch_size }}" min="1" max="100">
+    </div>
+
+    <!-- Imagery params -->
+    <div class="card">
+      <h2>Imagery Parameter</h2>
+      <label>zoom</label>
+      <input type="number" id="param-zoom" value="{{ imagery.zoom }}" min="1" max="21">
+      <label>edge (Meter)</label>
+      <input type="number" id="param-edge" value="{{ imagery.edge }}" min="50" max="500">
+      <label>image_size (Pixel)</label>
+      <input type="number" id="param-imgsize" value="{{ imagery.image_size }}" min="256" max="2048">
+    </div>
+  </div>
+
+  <div>
+    <!-- Questions -->
+    <div class="card">
+      <h2>Fragen</h2>
+      <div id="questions-list">
+        {% for q in questions %}
+        <div class="question-item" data-key="{{ q.key }}">
+          <div class="q-header">
+            <label class="switch">
+              <input type="checkbox" class="q-active" {% if q.active %}checked{% endif %}>
+              <span class="slider"></span>
+            </label>
+            <span class="q-name">{{ q.name or q.key }}</span>
+            <span class="q-type">{{ q.type }}</span>
+            <div class="checkbox-row" style="padding:0; margin-left:auto;">
+              <input type="checkbox" class="q-certainty" {% if q.certainty %}checked{% endif %}>
+              <label style="font-size:0.75rem;">Certainty</label>
+            </div>
+          </div>
+          <input type="text" class="q-name-input" value="{{ q.name or q.key }}" placeholder="Name (DB-Spalte)" style="margin-bottom:0.25rem;">
+          <select class="q-type-select" style="width:auto; display:inline-block; margin-bottom:0.25rem;">
+            <option value="float" {% if q.type == 'float' %}selected{% endif %}>float</option>
+            <option value="int" {% if q.type == 'int' %}selected{% endif %}>int</option>
+            <option value="bool" {% if q.type == 'bool' %}selected{% endif %}>bool</option>
+            <option value="string" {% if q.type == 'string' %}selected{% endif %}>string</option>
+          </select>
+          <textarea class="q-text" rows="2">{{ q.question }}</textarea>
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="btn-group">
+        <button class="btn btn-sm btn-success" onclick="addQuestion()">+ Neue Frage</button>
+        <button class="btn btn-sm btn-primary" onclick="saveQuestions()" style="margin-left:auto;">Speichern</button>
+      </div>
+    </div>
+
+    <!-- References -->
+    <div class="card">
+      <h2>Referenzen</h2>
+      {% if references %}
+      <div id="ref-list">
+        {% for ref in references %}
+        <div class="ref-item">
+          <label class="switch">
+            <input type="checkbox" class="ref-active" data-id="{{ ref.id }}" {% if ref.active %}checked{% endif %}>
+            <span class="slider"></span>
+          </label>
+          {% if ref.has_blob %}
+          <img class="thumb" src="/api/image/{{ ref.id }}" alt="Ref">
+          {% else %}
+          <div class="thumb" style="background:var(--border); display:flex; align-items:center; justify-content:center; font-size:0.7rem; color:var(--text-dim);">Kein Bild</div>
+          {% endif %}
+          <div class="ref-label">
+            <strong>{{ ref.plz }}</strong> {{ ref.street }} {{ ref.housenumber }}<br>
+            <span style="font-size:0.78rem; color:var(--text-dim);">{{ ref.city or '' }}</span>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p style="color:var(--text-dim); font-size:0.85rem;">Noch keine Referenzen. Bei Generate "Use as Ref" setzen.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* ── Model Registry (from server) ── */
+const MODEL_REGISTRY = {{ model_registry | tojson }};
+const CURRENT_MODEL = {{ model_chain[0] | tojson }};
+
+function providerForModel(model) {
+  if (!model) return '';
+  if (model.includes('/')) return model.split('/')[0];
+  const lower = model.toLowerCase();
+  if (lower.startsWith('gemini') || lower.startsWith('imagen') || lower.startsWith('veo') || lower.startsWith('learnlm') || lower.startsWith('lyria')) return 'gemini';
+  if (lower.startsWith('claude')) return 'anthropic';
+  if (lower.startsWith('grok') || lower.startsWith('xai-')) return 'xai';
+  if (lower.startsWith('mistral') || lower.startsWith('ministral') || lower.startsWith('codestral') || lower.startsWith('magistral') || lower.startsWith('pixtral') || lower.startsWith('devstral')) return 'mistral';
+  if (lower.startsWith('kimi') || lower.startsWith('moonshot')) return 'moonshot';
+  return 'openai';
+}
+
+function modelNameForPicker(model) {
+  if (!model) return '';
+  if (model.includes('/')) return model.split('/').slice(1).join('/');
+  return model;
+}
+
+// Populate provider dropdown from registry
+(function() {
+  const provSel = document.getElementById('mc-provider');
+  const providers = Object.keys(MODEL_REGISTRY).sort();
+  providers.forEach(p => {
+    const opt = document.createElement('option');
+    opt.value = p;
+    opt.textContent = p + ' (' + MODEL_REGISTRY[p].length + ')';
+    provSel.appendChild(opt);
+  });
+  const currentProvider = providerForModel(CURRENT_MODEL);
+  if (providers.includes(currentProvider)) {
+    provSel.value = currentProvider;
+  } else if (providers.length > 0) {
+    provSel.value = providers[0];
+  }
+})();
+
+function updateModelPicker(keepValue = false) {
+  const prov = document.getElementById('mc-provider').value;
+  const dl = document.getElementById('mc-model-list');
+  const input = document.getElementById('mc-model-input');
+  const currentValue = input.value;
+  dl.innerHTML = '';
+  const models = MODEL_REGISTRY[prov] || [];
+  models.forEach(m => {
+    const opt = document.createElement('option');
+    opt.value = m;
+    dl.appendChild(opt);
+  });
+  if (keepValue) {
+    input.value = currentValue;
+  } else if (prov === providerForModel(CURRENT_MODEL)) {
+    input.value = modelNameForPicker(CURRENT_MODEL);
+  } else {
+    input.value = '';
+  }
+}
+updateModelPicker();
+
+function addToChain() {
+  const input = document.getElementById('mc-model-input');
+  const raw = input.value.trim();
+  if (!raw) return;
+  // If already has provider/ prefix, use as-is; otherwise prepend selected provider
+  const model = raw.includes('/') ? raw : document.getElementById('mc-provider').value + '/' + raw;
+  const existing = getChainModels();
+  if (existing.includes(model)) { appendLog('Modell bereits in der Kette'); return; }
+  input.value = '';
+  _appendChainItem(model);
+  markDirty();
+}
+
+function _appendChainItem(model) {
+  const list = document.getElementById('model-chain');
+  const div = document.createElement('div');
+  div.className = 'mc-item';
+  div.dataset.model = model;
+  div.draggable = true;
+  div.innerHTML = `
+    <span class="mc-badge mc-fallback">Fallback</span>
+    <span class="mc-name">${model}</span>
+    <span class="mc-controls">
+      <button class="mc-btn" onclick="moveChainItem(this, -1)" title="Hoch">▲</button>
+      <button class="mc-btn" onclick="moveChainItem(this, 1)" title="Runter">▼</button>
+      <button class="mc-btn mc-remove" onclick="removeChainItem(this)" title="Entfernen">✕</button>
+    </span>`;
+  list.appendChild(div);
+  refreshChainBadges();
+}
+
+function moveChainItem(btn, dir) {
+  const item = btn.closest('.mc-item');
+  const list = document.getElementById('model-chain');
+  if (dir === -1 && item.previousElementSibling) {
+    list.insertBefore(item, item.previousElementSibling);
+  } else if (dir === 1 && item.nextElementSibling) {
+    list.insertBefore(item.nextElementSibling, item);
+  }
+  refreshChainBadges();
+  markDirty();
+}
+
+function removeChainItem(btn) {
+  const item = btn.closest('.mc-item');
+  item.remove();
+  refreshChainBadges();
+  markDirty();
+}
+
+function refreshChainBadges() {
+  document.querySelectorAll('#model-chain .mc-item').forEach((item, i) => {
+    const badge = item.querySelector('.mc-badge');
+    badge.className = 'mc-badge ' + (i === 0 ? 'mc-default' : 'mc-fallback');
+    badge.textContent = i === 0 ? 'Default' : 'Fallback ' + i;
+  });
+}
+
+function getChainModels() {
+  return Array.from(document.querySelectorAll('#model-chain .mc-item'))
+    .map(el => el.dataset.model);
+}
+
+/* ── Drag & Drop ── */
+let dragItem = null;
+
+document.addEventListener('dragstart', e => {
+  if (!e.target.classList.contains('mc-item')) return;
+  dragItem = e.target;
+  e.target.style.opacity = '0.4';
+  e.dataTransfer.effectAllowed = 'move';
+});
+
+document.addEventListener('dragend', e => {
+  if (!e.target.classList.contains('mc-item')) return;
+  e.target.style.opacity = '';
+  dragItem = null;
+  refreshChainBadges();
+});
+
+document.addEventListener('dragover', e => {
+  e.preventDefault();
+  const target = e.target.closest('.mc-item');
+  if (!target || target === dragItem) return;
+  const list = document.getElementById('model-chain');
+  const items = [...list.children];
+  const dragIdx = items.indexOf(dragItem);
+  const targetIdx = items.indexOf(target);
+  if (dragIdx < targetIdx) {
+    list.insertBefore(dragItem, target.nextSibling);
+  } else {
+    list.insertBefore(dragItem, target);
+  }
+});
+
+// Make items draggable
+document.querySelectorAll('#model-chain .mc-item').forEach(el => el.draggable = true);
+new MutationObserver(() => {
+  document.querySelectorAll('#model-chain .mc-item').forEach(el => el.draggable = true);
+}).observe(document.getElementById('model-chain'), {childList: true});
+
+/* ── Image toggles ── */
+function updateCropOpts() {
+  document.getElementById('opt-overlay-crop').style.display =
+    document.getElementById('sw-overlay').checked ? '' : 'none';
+  document.getElementById('opt-plain-crop').style.display =
+    document.getElementById('sw-plain').checked ? '' : 'none';
+}
+updateCropOpts();
+
+function enforceImageToggle(changed) {
+  const overlay = document.getElementById('sw-overlay');
+  const plain = document.getElementById('sw-plain');
+  if (!overlay.checked && !plain.checked) {
+    if (changed === 'overlay') plain.checked = true;
+    else overlay.checked = true;
+  }
+  updateCropOpts();
+}
+
+/* ── Questions ── */
+function _collectQuestions() {
+  const questions = [];
+  document.querySelectorAll('.question-item').forEach(item => {
+    questions.push({
+      key: item.querySelector('.q-name-input').value.trim() || item.dataset.key,
+      name: item.querySelector('.q-name-input').value.trim() || item.dataset.key,
+      type: item.querySelector('.q-type-select').value,
+      question: item.querySelector('.q-text').value,
+      active: item.querySelector('.q-active').checked,
+      certainty: item.querySelector('.q-certainty').checked,
+    });
+  });
+  return questions;
+}
+
+function _saveQuestionsToServer(questions) {
+  return fetch('/api/vision/questions', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({questions})
+  }).then(r => r.json());
+}
+
+function addQuestion() {
+  const list = document.getElementById('questions-list');
+  const idx = list.children.length;
+  const key = 'new_question_' + idx;
+  const html = `
+    <div class="question-item" data-key="${key}">
+      <div class="q-header">
+        <label class="switch"><input type="checkbox" class="q-active" checked><span class="slider"></span></label>
+        <span class="q-name">${key}</span>
+        <span class="q-type">string</span>
+        <div class="checkbox-row" style="padding:0; margin-left:auto;">
+          <input type="checkbox" class="q-certainty" checked>
+          <label style="font-size:0.75rem;">Certainty</label>
+        </div>
+      </div>
+      <input type="text" class="q-name-input" value="" placeholder="Name (wird DB-Spalte + TOML-Key)">
+      <select class="q-type-select" style="width:auto; display:inline-block; margin-bottom:0.25rem;">
+        <option value="float">float</option><option value="int">int</option>
+        <option value="bool">bool</option><option value="string" selected>string</option>
+      </select>
+      <textarea class="q-text" rows="2" placeholder="Fragetext an das Modell..."></textarea>
+    </div>`;
+  list.insertAdjacentHTML('beforeend', html);
+
+  // Sofort in TOML speichern
+  const questions = _collectQuestions();
+  _saveQuestionsToServer(questions).then(data => {
+    if (data.status === 'ok') appendLog('Neue Frage hinzugefügt + gespeichert');
+  });
+}
+
+function saveQuestions() {
+  const questions = _collectQuestions();
+  _saveQuestionsToServer(questions).then(data => {
+    if (data.status === 'ok') {
+      appendLog('Vision-Fragen gespeichert (' + questions.length + ')');
+      location.reload();
+    }
+  });
+}
+
+/* ── Save Defaults (includes model chain + questions) ── */
+function getPageDefaults() {
+  const chain = getChainModels();
+
+  const questions = _collectQuestions();
+
+  return {
+    imagery: {
+      overlay: document.getElementById('sw-overlay').checked,
+      plain: document.getElementById('sw-plain').checked,
+      overlay_crop: document.getElementById('sw-overlay-crop').checked,
+      plain_crop: document.getElementById('sw-plain-crop').checked,
+      crop: document.getElementById('sw-overlay-crop').checked || document.getElementById('sw-plain-crop').checked,
+      calibration: document.getElementById('sw-calibration').checked,
+      zoom: parseInt(document.getElementById('param-zoom').value) || 19,
+      edge: parseInt(document.getElementById('param-edge').value) || 180,
+      image_size: parseInt(document.getElementById('param-imgsize').value) || 768,
+    },
+    vision: {
+      model: chain[0] || '',
+      fallback_models: chain.slice(1),
+      max_retries: parseInt(document.getElementById('param-retries').value) || 3,
+      request_timeout: parseInt(document.getElementById('param-timeout').value) || 30,
+      batch_size: parseInt(document.getElementById('param-batch').value) || 10,
+    },
+    questions: questions,
+  };
+}
+
+/* ── Auto-save questions on toggle changes ── */
+let _qSaveTimer = null;
+document.getElementById('questions-list').addEventListener('change', e => {
+  if (e.target.matches('.q-active, .q-certainty')) {
+    clearTimeout(_qSaveTimer);
+    _qSaveTimer = setTimeout(() => {
+      const questions = _collectQuestions();
+      _saveQuestionsToServer(questions).then(data => {
+        if (data.status === 'ok') appendLog('Fragen-Status gespeichert');
+      });
+    }, 300);
+  }
+});
+</script>
+{% endblock %}

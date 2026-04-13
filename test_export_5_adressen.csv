@@ -1,0 +1,6 @@
+country,plz,street,housenumber,city,lat,lon,roof_surface_count,pv_absent_percent,dominant_orientation,shading_score,vision_timestamp,status
+DE,75210,Bergstraße,3,Keltern,48.9015220,8.5798278,4,50.0,SW,0.1,2026-03-14 19:07:57,fertig
+DE,75210,Gutenbergstraße,2,Keltern,48.9171967,8.5592924,4,95.0,SW,0.1,2026-03-14 18:26:51,fertig
+DE,75210,Hofgasse,6,Keltern,48.9005135,8.5753481,6,100.0,SW,0.1,2026-03-14 18:27:11,fertig
+DE,75210,Lindenstraße,6,Keltern,48.9014242,8.5773088,3,40.0,SW,0.1,2026-03-14 18:27:24,fertig
+DE,75210,Ettlinger Straße,43,Keltern,48.9018288,8.5704356,5,100.0,flat,0.1,2026-03-14 18:27:32,fertig

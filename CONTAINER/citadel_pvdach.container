@@ -1,0 +1,21 @@
+[Unit]
+Description=CITADEL repo app pvdach (citadel)
+
+[Container]
+ContainerName=citadel-pvdach
+HostName=citadel-pvdach
+Image=localhost/citadel-pvdach:latest
+Network=host
+AddCapability=NET_ADMIN
+AddCapability=NET_RAW
+AddDevice=/dev/net/tun
+EnvironmentFile=/home/openclaw/saf/PV_D-A-CH/CONTAINER/citadel_pvdach.env
+Volume=citadel-pvdach-var-lib-tailscale:/var/lib/tailscale:Z
+# PublishPort lines are ignored in host mode
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

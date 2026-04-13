@@ -1,0 +1,519 @@
+{% extends "base.html" %}
+{% block title_extra %} – Generate{% endblock %}
+
+{% block content %}
+<h1 style="margin-bottom:1rem;">Generate</h1>
+
+{% if not has_data %}
+<div class="card" style="text-align:center; padding:3rem;">
+  <p style="font-size:1.1rem; color:var(--text-dim);">Erst OSM Import durchführen, dann Generate nutzen.</p>
+  <a href="/osm" class="btn btn-primary" style="margin-top:1rem;">Zum OSM Import</a>
+</div>
+{% else %}
+<div class="grid-2">
+
+  <!-- Left: Filter + Options -->
+  <div>
+    {% with filterId='gen' %}
+    {% include '_filter.html' %}
+    {% endwith %}
+
+    <!-- Karten-Dropdown -->
+    <div class="card">
+      <h2>Kartenquelle</h2>
+      <select id="map-source">
+        <option value="">Lade...</option>
+      </select>
+    </div>
+
+    <!-- 3 Schichten -->
+    <div class="card">
+      <h2>Pipeline</h2>
+
+      <!-- Schicht 2: Imagery -->
+      <div class="switch-row" style="border-bottom:1px solid var(--border); padding-bottom:0.5rem; margin-bottom:0.5rem;">
+        <label class="switch">
+          <input type="checkbox" id="layer-imagery" {% if config.get('do_imagery', true) %}checked{% endif %} onchange="toggleImageryOpts()">
+          <span class="slider"></span>
+        </label>
+        <div>
+          <label style="margin:0; font-weight:600;">Imagery</label>
+          <div class="sub-label">Bilder holen + Blob in DB</div>
+        </div>
+      </div>
+      <div id="imagery-opts">
+        <h3 style="margin:0.5rem 0 0.25rem 1.5rem; font-size:0.85rem; color:var(--text-dim);">Blob speichern</h3>
+        <div id="blob-opts" style="padding-left:1.5rem;">
+          <div class="switch-row">
+            <label class="switch">
+              <input type="checkbox" id="opt-blob-overlay" {% if imagery.get('overlay', true) %}checked{% endif %} onchange="updateBlobCrops()">
+              <span class="slider"></span>
+            </label>
+            <label>Overlay</label>
+          </div>
+          <div class="checkbox-row" id="opt-blob-overlay-crop-row" style="padding-left:3.5rem;">
+            <input type="checkbox" id="opt-blob-overlay-crop" {% if imagery.get('overlay_crop', imagery.get('crop', false)) %}checked{% endif %}>
+            <label for="opt-blob-overlay-crop">Crop</label>
+          </div>
+          <div class="switch-row">
+            <label class="switch">
+              <input type="checkbox" id="opt-blob-plain" {% if imagery.get('plain', true) %}checked{% endif %} onchange="updateBlobCrops()">
+              <span class="slider"></span>
+            </label>
+            <label>Plain</label>
+          </div>
+          <div class="checkbox-row" id="opt-blob-plain-crop-row" style="padding-left:3.5rem;">
+            <input type="checkbox" id="opt-blob-plain-crop" {% if imagery.get('plain_crop', imagery.get('crop', false)) %}checked{% endif %}>
+            <label for="opt-blob-plain-crop">Crop</label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Schicht 3: Vision -->
+      <div class="switch-row" style="border-bottom:1px solid var(--border); padding-bottom:0.5rem; margin-bottom:0.5rem; margin-top:0.75rem;">
+        <label class="switch">
+          <input type="checkbox" id="layer-vision" {% if config.get('do_vision', true) %}checked{% endif %} onchange="toggleVisionLayer()">
+          <span class="slider"></span>
+        </label>
+        <div>
+          <label style="margin:0; font-weight:600;">Vision</label>
+          <div class="sub-label">LiteLLM Call</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Steuerung -->
+    <div class="card">
+      <h2>Steuerung</h2>
+
+      <label for="opt-limit">Limit (0 = alle)</label>
+      <input type="number" id="opt-limit" value="{{ limit }}" min="0" style="width:100px;">
+
+      <div class="switch-row">
+        <label class="switch">
+          <input type="checkbox" id="opt-rescan" {% if config.get('rescan', false) %}checked{% endif %}>
+          <span class="slider"></span>
+        </label>
+        <div>
+          <label style="margin:0;">Rescan</label>
+          <div class="sub-label">Angehakte Schichten neu machen</div>
+        </div>
+      </div>
+
+      <div class="switch-row">
+        <label class="switch">
+          <input type="checkbox" id="opt-auto" {% if config.get('auto', false) %}checked{% endif %}>
+          <span class="slider"></span>
+        </label>
+        <label style="color:var(--accent); font-weight:600;">Auto (durchlaufen)</label>
+      </div>
+
+      <div class="switch-row">
+        <label class="switch">
+          <input type="checkbox" id="opt-savepic" {% if imagery.get('savepic', false) %}checked{% endif %}>
+          <span class="slider"></span>
+        </label>
+        <div>
+          <label style="margin:0;">Savepic</label>
+          <div class="sub-label">Grid-Bilder lokal speichern</div>
+        </div>
+      </div>
+
+      <label style="margin-top:0.5rem;">Sleep: <span id="sleep-val">{{ config.get('sleep', 0) }}</span>s</label>
+      <input type="range" id="opt-sleep" min="0" max="100" value="0" step="1"
+             oninput="updateSleepDisplay()" data-init-seconds="{{ config.get('sleep', 0) }}">
+
+      <div class="btn-group" style="margin-top:1rem;">
+        <button class="btn btn-primary" onclick="startGenerate()">Run starten</button>
+        <button class="btn btn-secondary" onclick="stopGenerate()">Stop</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right: Review + Progress -->
+  <div>
+    <!-- Review area -->
+    <div class="card" id="review-area" style="display:none;">
+      <h2>Review – <span id="review-address"></span> <span id="review-timer" style="font-size:0.75rem; font-weight:400; color:var(--text-dim);"></span></h2>
+      <div class="img-viewer" style="margin-bottom:1rem; position:relative;">
+        <img id="review-img" src="" alt="Satellitenbild" style="max-height:400px; cursor:crosshair;"
+             onclick="showImageModal(this.src)"
+             onmousemove="moveLens(event)" onmouseenter="showLens()" onmouseleave="hideLens()">
+        <div id="img-lens" style="display:none; position:absolute; width:200px; height:200px; border:2px solid var(--accent); border-radius:8px; overflow:hidden; pointer-events:none; box-shadow:0 4px 16px rgba(0,0,0,0.3);">
+          <img id="img-lens-img" src="" style="position:absolute; transform-origin:0 0;">
+        </div>
+      </div>
+      <!-- Fullscreen Image Modal -->
+      <div id="img-modal" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; background:rgba(0,0,0,0.85); z-index:9999; cursor:pointer; display:none; align-items:center; justify-content:center;"
+           onclick="this.style.display='none'">
+        <img id="img-modal-img" src="" style="max-width:95vw; max-height:95vh; object-fit:contain;">
+      </div>
+      <div id="review-fields"></div>
+      <div style="margin-top:1rem; padding-top:0.75rem; border-top:1px solid var(--border);">
+        <div class="checkbox-row" style="margin-bottom:0.75rem;">
+          <input type="checkbox" id="review-ref" onchange="toggleRefSwitches()">
+          <label for="review-ref" style="color:var(--accent); font-weight:600;">Use as Reference</label>
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-primary" onclick="acceptResult()">Save</button>
+          <button class="btn btn-secondary" onclick="skipResult()">Skip</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Progress -->
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h2>Fortschritt</h2>
+        <span id="gen-progress" style="color:var(--accent);">0 / 0</span>
+      </div>
+      <div style="background:var(--bg); border-radius:6px; height:8px; margin:0.5rem 0;">
+        <div id="gen-bar" style="background:var(--accent); height:100%; border-radius:6px; width:0%; transition:width 0.3s;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* Logarithmic sleep slider: 0-120s */
+function sliderToSeconds(val) {
+  if (val == 0) return 0;
+  return Math.round(Math.pow(10, val / 100 * Math.log10(120)));
+}
+function updateSleepDisplay() {
+  const sec = sliderToSeconds(document.getElementById('opt-sleep').value);
+  document.getElementById('sleep-val').textContent = sec;
+}
+
+/* Imagery opts show/hide */
+function toggleImageryOpts() {
+  document.getElementById('imagery-opts').style.display =
+    document.getElementById('layer-imagery').checked ? '' : 'none';
+}
+toggleImageryOpts();
+
+/* Blob crop toggles + auto-off imagery if both off */
+function updateBlobCrops() {
+  const overlay = document.getElementById('opt-blob-overlay').checked;
+  const plain = document.getElementById('opt-blob-plain').checked;
+  document.getElementById('opt-blob-overlay-crop-row').style.display = overlay ? '' : 'none';
+  document.getElementById('opt-blob-plain-crop-row').style.display = plain ? '' : 'none';
+  if (!overlay && !plain) {
+    document.getElementById('layer-imagery').checked = false;
+    toggleImageryOpts();
+  }
+}
+updateBlobCrops();
+
+/* Vision layer toggle */
+function toggleVisionLayer() {
+  const on = document.getElementById('layer-vision').checked;
+  // Grey out vision nav tab
+  const navVision = document.getElementById('nav-vision');
+  if (navVision) navVision.classList.toggle('disabled', !on);
+}
+
+/* Map source dropdown: filter by country + PLZ */
+function updateMapSources() {
+  const country = document.getElementById('gen-country').value || 'DE';
+  const plz = document.getElementById('gen-plz').value.split(',')[0].trim();
+  const params = new URLSearchParams();
+  params.set('country', country);
+  if (plz) params.set('plz', plz);
+
+  fetch('/api/map_sources?' + params.toString())
+    .then(r => r.json())
+    .then(sources => {
+      const sel = document.getElementById('map-source');
+      sel.innerHTML = '';
+      sources.forEach((src, i) => {
+        const opt = document.createElement('option');
+        opt.value = src.key;
+        opt.textContent = src.name + (src.resolution ? ' (' + src.resolution + ')' : '');
+        if (i === 0) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      // First option is best match — only keep previous if user explicitly chose it
+
+    });
+}
+
+// Hook into filter changes
+document.addEventListener('DOMContentLoaded', () => {
+  updateMapSources();
+  const countryEl = document.getElementById('gen-country');
+  const plzEl = document.getElementById('gen-plz');
+  if (countryEl) countryEl.addEventListener('change', updateMapSources);
+  if (plzEl) plzEl.addEventListener('input', updateMapSources);
+});
+
+let generateRunning = false;
+let currentResult = null;
+let reviewTimerInterval = null;
+
+function startLiveTimer(serverStartedAt) {
+  stopLiveTimer();
+  const el = document.getElementById('review-timer');
+  reviewTimerInterval = setInterval(() => {
+    const ms = Date.now() - serverStartedAt;
+    const sec = Math.floor(ms / 1000);
+    const msPart = (ms % 1000).toString().padStart(3, '0');
+    el.textContent = '(' + sec + '.' + msPart + ')';
+  }, 100);
+}
+
+function stopLiveTimer() {
+  if (reviewTimerInterval) { clearInterval(reviewTimerInterval); reviewTimerInterval = null; }
+}
+
+function getOptions() {
+  return {
+    imagery: document.getElementById('layer-imagery').checked,
+    vision: document.getElementById('layer-vision').checked,
+    blob_overlay: document.getElementById('opt-blob-overlay').checked,
+    blob_overlay_crop: document.getElementById('opt-blob-overlay-crop').checked,
+    blob_plain: document.getElementById('opt-blob-plain').checked,
+    blob_plain_crop: document.getElementById('opt-blob-plain-crop').checked,
+    rescan: document.getElementById('opt-rescan').checked,
+    auto: document.getElementById('opt-auto').checked,
+    savepic: document.getElementById('opt-savepic').checked,
+    sleep: sliderToSeconds(document.getElementById('opt-sleep').value),
+    limit: parseInt(document.getElementById('opt-limit').value) || 0,
+    map_source: document.getElementById('map-source').value,
+  };
+}
+
+function startGenerate() {
+  const ids = getSelectedIds('gen');
+  if (ids.length === 0) { alert('Keine Adressen ausgewählt'); return; }
+
+  const opts = getOptions();
+  generateRunning = true;
+
+  // Open log
+  document.getElementById('verbose-switch').checked = true;
+  document.getElementById('verbose-body').classList.add('open');
+  appendLog('\n--- Generate ---');
+
+  document.getElementById('gen-progress').textContent = '0 / ' + ids.length;
+  document.getElementById('gen-bar').style.width = '0%';
+
+  fetch('/api/generate/run', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ids, options: opts})
+  }).then(r => r.json())
+    .then(data => {
+      if (data.status === 'started') {
+        appendLog('Pipeline gestartet (Job ' + data.job_id + ')');
+        pollProgress(data.job_id, ids.length);
+      }
+    })
+    .catch(e => appendLog('Fehler: ' + e));
+}
+
+function pollProgress(jobId, total) {
+  if (!generateRunning) return;
+  fetch('/api/generate/status/' + jobId)
+    .then(r => r.json())
+    .then(data => {
+      if (data.new_log) appendLog(data.new_log);
+
+      const done = data.processed || 0;
+      document.getElementById('gen-progress').textContent = done + ' / ' + total;
+      document.getElementById('gen-bar').style.width = (total > 0 ? (done / total * 100) : 0) + '%';
+
+      if (data.vision_started_at && !reviewTimerInterval && !data.pending_review) {
+        startLiveTimer(data.vision_started_at);
+      }
+
+      if (data.pending_review) {
+        showReview(data.pending_review);
+        return;
+      }
+      if (data.status === 'running') {
+        setTimeout(() => pollProgress(jobId, total), 1000);
+      } else {
+        generateRunning = false;
+        appendLog('Fertig.');
+      }
+    });
+}
+
+function showReview(result) {
+  currentResult = result;
+  document.getElementById('review-area').style.display = 'block';
+  document.getElementById('review-address').textContent =
+    result.plz + ' ' + (result.street || '') + ' ' + (result.housenumber || '');
+
+  if (result.image_url)
+    document.getElementById('review-img').src = result.image_url;
+
+  const container = document.getElementById('review-fields');
+  container.innerHTML = '';
+  if (result.fields) {
+    for (const [key, val] of Object.entries(result.fields)) {
+      if (key.endsWith('_certainty')) continue;
+      const div = document.createElement('div');
+      div.style.marginBottom = '0.5rem';
+      div.style.display = 'flex';
+      div.style.alignItems = 'flex-start';
+      div.style.gap = '0.5rem';
+      const v = val !== null ? val : '';
+      const isTextarea = key.includes('reasoning') || (typeof v === 'string' && v.length > 80);
+      const switchHtml = `<label class="switch ref-switch" style="display:none; flex-shrink:0; margin-top:1.2rem;">
+        <input type="checkbox" class="ref-field-toggle" data-ref-field="${key}" checked>
+        <span class="slider"></span></label>`;
+      const fieldHtml = isTextarea
+        ? `<div style="flex:1;"><label>${key}</label><textarea data-field="${key}" rows="4" style="width:100%;">${v}</textarea></div>`
+        : `<div style="flex:1;"><label>${key}</label><input type="text" value="${v}" data-field="${key}"></div>`;
+      div.innerHTML = switchHtml + fieldHtml;
+      container.appendChild(div);
+    }
+  }
+  document.getElementById('review-ref').checked = false;
+  document.getElementById('review-area').scrollIntoView({behavior: 'smooth'});
+  stopLiveTimer();
+  const ms = result.vision_elapsed_ms || 0;
+  const sec = Math.floor(ms / 1000);
+  const msPart = (ms % 1000).toString().padStart(3, '0');
+  document.getElementById('review-timer').textContent = '(' + sec + '.' + msPart + ')';
+}
+
+function acceptResult() {
+  if (!currentResult) return;
+  const fields = {};
+  document.querySelectorAll('#review-fields [data-field]').forEach(inp => {
+    fields[inp.dataset.field] = inp.value;
+  });
+  fetch('/api/generate/review', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      id: currentResult.id, job_id: currentResult.job_id, action: 'accept',
+      fields, is_reference: document.getElementById('review-ref').checked,
+    })
+  }).then(r => r.json()).then(data => {
+    document.getElementById('review-timer').textContent = '';
+    document.getElementById('review-area').style.display = 'none';
+    currentResult = null;
+    filterAddresses('gen');  // Adressliste aktualisieren (Status-Badge)
+    if (data.job_id) pollProgress(data.job_id, data.total || 0);
+  });
+}
+
+function skipResult() {
+  if (!currentResult) return;
+  fetch('/api/generate/review', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({id: currentResult.id, job_id: currentResult.job_id, action: 'skip'})
+  }).then(r => r.json()).then(data => {
+    document.getElementById('review-timer').textContent = '';
+    document.getElementById('review-area').style.display = 'none';
+    currentResult = null;
+    if (data.job_id) pollProgress(data.job_id, data.total || 0);
+  });
+}
+
+/* Lupeneffekt */
+const LENS_ZOOM = 3;
+function showLens() {
+  const lens = document.getElementById('img-lens');
+  const img = document.getElementById('review-img');
+  if (!img.src) return;
+  document.getElementById('img-lens-img').src = img.src;
+  lens.style.display = 'block';
+}
+function hideLens() {
+  document.getElementById('img-lens').style.display = 'none';
+}
+function moveLens(e) {
+  const img = document.getElementById('review-img');
+  const lens = document.getElementById('img-lens');
+  const lensImg = document.getElementById('img-lens-img');
+  if (!img.src || lens.style.display === 'none') return;
+
+  const rect = img.getBoundingClientRect();
+  const viewer = img.parentElement.getBoundingClientRect();
+
+  // Mausposition relativ zum Bild (0-1)
+  const mx = (e.clientX - rect.left) / rect.width;
+  const my = (e.clientY - rect.top) / rect.height;
+
+  // Lens-Position (rechts neben Maus, innerhalb viewer)
+  let lx = e.clientX - viewer.left + 20;
+  let ly = e.clientY - viewer.top - 100;
+  if (lx + 210 > viewer.width) lx = e.clientX - viewer.left - 220;
+  if (ly < 0) ly = 0;
+  lens.style.left = lx + 'px';
+  lens.style.top = ly + 'px';
+
+  // Inneres Bild: Originalgröße * Zoom, verschieben
+  const natW = img.naturalWidth;
+  const natH = img.naturalHeight;
+  const zw = natW * LENS_ZOOM;
+  const zh = natH * LENS_ZOOM;
+  lensImg.style.width = zw + 'px';
+  lensImg.style.height = zh + 'px';
+  lensImg.style.left = -(mx * zw - 100) + 'px';
+  lensImg.style.top = -(my * zh - 100) + 'px';
+}
+
+function showImageModal(src) {
+  const modal = document.getElementById('img-modal');
+  document.getElementById('img-modal-img').src = src;
+  modal.style.display = 'flex';
+}
+
+function toggleRefSwitches() {
+  const on = document.getElementById('review-ref').checked;
+  document.querySelectorAll('.ref-switch').forEach(sw => {
+    sw.style.display = on ? '' : 'none';
+  });
+}
+
+function stopGenerate() {
+  generateRunning = false;
+  fetch('/api/generate/stop', {method: 'POST'});
+  appendLog('[STOP]');
+}
+
+/* Init sleep slider from saved seconds */
+function secondsToSlider(sec) {
+  if (sec <= 0) return 0;
+  return Math.round(Math.log10(sec) / Math.log10(120) * 100);
+}
+(function() {
+  const el = document.getElementById('opt-sleep');
+  const initSec = parseInt(el.dataset.initSeconds) || 0;
+  if (initSec > 0) el.value = secondsToSlider(initSec);
+})();
+updateSleepDisplay();
+
+function getPageDefaults() {
+  return {
+    limit: parseInt(document.getElementById('opt-limit').value) || 0,
+    rescan: document.getElementById('opt-rescan').checked,
+    auto: document.getElementById('opt-auto').checked,
+    sleep: sliderToSeconds(document.getElementById('opt-sleep').value),
+    do_imagery: document.getElementById('layer-imagery').checked,
+    do_vision: document.getElementById('layer-vision').checked,
+    imagery: {
+      overlay: document.getElementById('opt-blob-overlay').checked,
+      plain: document.getElementById('opt-blob-plain').checked,
+      overlay_crop: document.getElementById('opt-blob-overlay-crop').checked,
+      plain_crop: document.getElementById('opt-blob-plain-crop').checked,
+      crop: document.getElementById('opt-blob-overlay-crop').checked || document.getElementById('opt-blob-plain-crop').checked,
+      savepic: document.getElementById('opt-savepic').checked,
+    },
+    vision: {
+      store_image_blob: document.getElementById('opt-blob-overlay').checked || document.getElementById('opt-blob-plain').checked,
+    },
+  };
+}
+</script>
+{% endblock %}

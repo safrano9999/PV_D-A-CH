@@ -1,0 +1,250 @@
+{% extends "base.html" %}
+{% block title_extra %} – View / Export{% endblock %}
+
+{% block content %}
+<h1 style="margin-bottom:1rem;">View / Export</h1>
+
+<div class="grid-2">
+  <!-- Left: Filter -->
+  <div>
+    {% with filterId='view' %}
+    {% include '_filter.html' %}
+    {% endwith %}
+
+    <div class="card">
+      <h2>Export</h2>
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="exportSelected()">Auswahl (CSV)</button>
+        <button class="btn btn-secondary" onclick="exportAll()">Alle gefilterten</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Statistik</h2>
+      <div class="stats-bar">
+        <div class="stat"><div class="stat-num" id="v-stat-total">-</div><div class="stat-label">Gesamt</div></div>
+        <div class="stat"><div class="stat-num" id="v-stat-nodes">-</div><div class="stat-label">Nodes</div></div>
+        <div class="stat"><div class="stat-num" id="v-stat-ways">-</div><div class="stat-label">Ways</div></div>
+        <div class="stat"><div class="stat-num" id="v-stat-done">-</div><div class="stat-label">Done</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right: Editor -->
+  <div>
+    <div class="card" id="editor-card">
+      <h2>Editor – <span id="editor-title" style="color:var(--text);">Adresse auswählen</span></h2>
+
+      <!-- Image -->
+      <div id="editor-image" style="display:none; margin-bottom:1rem;">
+        <div class="img-viewer" style="position:relative;">
+          <img id="editor-img" src="" style="max-height:400px; cursor:crosshair;"
+               onmousemove="moveViewLens(event)" onmouseenter="showViewLens()" onmouseleave="hideViewLens()">
+          <div id="view-lens" style="display:none; position:absolute; width:200px; height:200px; border:2px solid var(--accent); border-radius:8px; overflow:hidden; pointer-events:none; box-shadow:0 4px 16px rgba(0,0,0,0.3);">
+            <img id="view-lens-img" src="" style="position:absolute; transform-origin:0 0;">
+          </div>
+        </div>
+      </div>
+
+      <!-- Editable fields -->
+      <div id="editor-fields">
+        <p style="color:var(--text-dim); text-align:center; padding:2rem;">Adresse aus der Liste anklicken</p>
+      </div>
+
+      <!-- Flags -->
+      <div id="editor-flags" style="display:none; margin-top:1rem; padding-top:0.75rem; border-top:1px solid var(--border);">
+        <div style="display:flex; gap:1.5rem; align-items:center;">
+          <div class="switch-row">
+            <label class="switch">
+              <input type="checkbox" id="editor-ref" onchange="saveFlag('is_reference', this.checked)">
+              <span class="slider"></span>
+            </label>
+            <label style="font-weight:600; color:var(--accent);">Use as Ref</label>
+          </div>
+          <div class="switch-row">
+            <label class="switch">
+              <input type="checkbox" id="editor-trusted" onchange="saveFlag('trusted', this.checked)">
+              <span class="slider"></span>
+            </label>
+            <label style="font-weight:600; color:var(--success);">Trusted</label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Save button -->
+      <div id="editor-actions" style="display:none; margin-top:1rem;">
+        <div class="btn-group">
+          <button class="btn btn-primary" onclick="saveAllFields()">Speichern</button>
+          <span id="editor-save-status" style="font-size:0.8rem; color:var(--success);"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentEditId = null;
+const SKIP_FIELDS = ['id', 'sat_image_blob', 'has_blob', 'geometry'];
+
+/* Lupeneffekt View */
+const VIEW_LENS_ZOOM = 3;
+function showViewLens() {
+  const img = document.getElementById('editor-img');
+  if (!img.src) return;
+  document.getElementById('view-lens-img').src = img.src;
+  document.getElementById('view-lens').style.display = 'block';
+}
+function hideViewLens() { document.getElementById('view-lens').style.display = 'none'; }
+function moveViewLens(e) {
+  const img = document.getElementById('editor-img');
+  const lens = document.getElementById('view-lens');
+  const lensImg = document.getElementById('view-lens-img');
+  if (!img.src || lens.style.display === 'none') return;
+  const rect = img.getBoundingClientRect();
+  const viewer = img.parentElement.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) / rect.width;
+  const my = (e.clientY - rect.top) / rect.height;
+  let lx = e.clientX - viewer.left + 20;
+  let ly = e.clientY - viewer.top - 100;
+  if (lx + 210 > viewer.width) lx = e.clientX - viewer.left - 220;
+  if (ly < 0) ly = 0;
+  lens.style.left = lx + 'px';
+  lens.style.top = ly + 'px';
+  const zw = img.naturalWidth * VIEW_LENS_ZOOM;
+  const zh = img.naturalHeight * VIEW_LENS_ZOOM;
+  lensImg.style.width = zw + 'px';
+  lensImg.style.height = zh + 'px';
+  lensImg.style.left = -(mx * zw - 100) + 'px';
+  lensImg.style.top = -(my * zh - 100) + 'px';
+}
+
+// Override renderAddressList to add click handlers
+const origRender = renderAddressList;
+renderAddressList = function(prefix, data) {
+  origRender(prefix, data);
+  if (prefix === 'view') {
+    document.querySelectorAll('#view-list .address-item').forEach((item, i) => {
+      item.style.cursor = 'pointer';
+      item.addEventListener('click', (e) => {
+        if (e.target.type === 'checkbox') return;
+        loadEditor(data[i].id);
+      });
+    });
+  }
+};
+
+function loadEditor(id) {
+  currentEditId = id;
+  fetch('/api/address/' + id)
+    .then(r => r.json())
+    .then(data => {
+      document.getElementById('editor-title').textContent =
+        (data.plz || '') + ' ' + (data.street || '') + ' ' + (data.housenumber || '');
+
+      // Image
+      const imgDiv = document.getElementById('editor-image');
+      if (data.has_blob) {
+        document.getElementById('editor-img').src = '/api/image/' + data.id;
+        imgDiv.style.display = 'block';
+      } else {
+        imgDiv.style.display = 'none';
+      }
+
+      // Build editable fields
+      const container = document.getElementById('editor-fields');
+      container.innerHTML = '';
+
+      const fields = data.fields || data;
+      for (const [key, val] of Object.entries(fields)) {
+        if (SKIP_FIELDS.includes(key)) continue;
+
+        const div = document.createElement('div');
+        div.style.marginBottom = '0.5rem';
+
+        // Bool fields get switches
+        if (key === 'is_reference' || key === 'trusted' || key === 'pv_present') {
+          continue; // handled separately
+        }
+
+        const isCertainty = key.endsWith('_certainty');
+        const v = val !== null && val !== undefined ? val : '';
+        const isTextarea = key.includes('reasoning') || (typeof v === 'string' && v.length > 80);
+        if (isTextarea) {
+          div.innerHTML = `
+            <label style="font-size:0.78rem;">${key}</label>
+            <textarea data-field="${key}" rows="4" style="width:100%; margin-bottom:0;">${v}</textarea>`;
+        } else {
+          div.innerHTML = `
+            <label style="font-size:0.78rem; ${isCertainty ? 'color:var(--text-dim);' : ''}">${key}</label>
+            <input type="text" data-field="${key}" value="${v}"
+                   style="margin-bottom:0; ${isCertainty ? 'font-size:0.8rem; padding:0.3rem 0.5rem;' : ''}">`;
+        }
+        container.appendChild(div);
+      }
+
+      // Flags
+      document.getElementById('editor-flags').style.display = 'block';
+      document.getElementById('editor-ref').checked = !!fields.is_reference;
+      document.getElementById('editor-trusted').checked = !!fields.trusted;
+      document.getElementById('editor-actions').style.display = 'block';
+      document.getElementById('editor-save-status').textContent = '';
+    });
+}
+
+function saveAllFields() {
+  if (!currentEditId) return;
+
+  const fields = {};
+  document.querySelectorAll('#editor-fields [data-field]').forEach(inp => {
+    fields[inp.dataset.field] = inp.value;
+  });
+
+  fetch('/api/address/' + currentEditId + '/edit', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({fields})
+  }).then(r => r.json()).then(data => {
+    if (data.status === 'ok') {
+      document.getElementById('editor-save-status').textContent = 'Gespeichert';
+      setTimeout(() => document.getElementById('editor-save-status').textContent = '', 2000);
+    }
+  });
+}
+
+function saveFlag(flag, value) {
+  if (!currentEditId) return;
+  const fields = {};
+  fields[flag] = value ? 'true' : 'false';
+  fetch('/api/address/' + currentEditId + '/edit', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({fields})
+  });
+}
+
+function exportSelected() {
+  const ids = getSelectedIds('view');
+  if (ids.length === 0) { alert('Keine Adressen ausgewählt'); return; }
+  window.location.href = '/api/export?ids=' + ids.join(',');
+}
+
+function exportAll() {
+  const country = document.getElementById('view-country').value;
+  const plz = document.getElementById('view-plz').value;
+  const params = new URLSearchParams();
+  if (country) params.set('country', country);
+  if (plz) params.set('plz', plz);
+  window.location.href = '/api/export?' + params.toString();
+}
+
+// Stats
+fetch('/api/stats').then(r => r.json()).then(s => {
+  document.getElementById('v-stat-total').textContent = s.total;
+  document.getElementById('v-stat-nodes').textContent = s.nodes;
+  document.getElementById('v-stat-ways').textContent = s.ways;
+  document.getElementById('v-stat-done').textContent = s.done;
+});
+</script>
+{% endblock %}

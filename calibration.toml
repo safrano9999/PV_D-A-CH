@@ -1,0 +1,13 @@
+# calibration.toml – Kalibrierpunkte für PV D-A-CH
+
+["83367"]
+lat = 47.9407474
+lon = 12.6984691
+edge = 180
+source_name = "LDBV Bayern DOP 20cm"
+image_path = "calibration/83367_ldbv_bayern_dop_20cm_edge180.jpg"
+label = "Fussballplatz Waging"
+dimensions = "100x65m"
+area_sqm = 6500.0
+din = "Regelspielfeld"
+prompt_text = "Die weiße Umrandung zeigt genau das oben bemessene Fussballfeld: Dieses Maß und die Stauchung für die Flächenberechnung des Dachs verwenden, dort sind Maßstab und Streckung 1:1 identisch."

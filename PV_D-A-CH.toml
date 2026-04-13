@@ -1,0 +1,83 @@
+# PV_D-A-CH.toml – Konfiguration für PV D-A-CH Vision-Pipeline
+
+# limit = 0  # hebt das Limit auf (alle Datensätze)
+limit = 5
+rescan = false
+auto = false
+sleep = 0
+do_imagery = true
+do_vision = true
+
+plz_sleep = 0
+
+[webui]
+port = 5000
+
+[osm]
+# Zusätzliche OSM-Tags die importiert werden (komma-getrennt)
+# DB-Spaltenname wird automatisch erzeugt: "building:levels" -> "building_levels"
+# Spalten werden automatisch angelegt falls nicht vorhanden (VARCHAR(255))
+extra_tags = "building, building:levels, roof:shape, roof:orientation"
+# Wenn true, werden die extra_tags als Kontext an den Vision-Call mitgeschickt
+include_in_vision = false
+
+[imagery]
+zoom = 19
+edge = 180
+image_size = 768
+tile_request_timeout = 10
+tile_rate_limit = 2
+overlay = true
+plain = false
+double = true        # Zwei Bilder nebeneinander (overlay links, clean rechts). Nur wenn overlay = true.
+savepic = true
+crop = false
+calibration = true
+
+overlay_crop = false
+plain_crop = false
+[vision]
+model = "gemini/gemini-flash-lite-latest"
+fallback_models = []
+max_retries = 1
+request_timeout = 300
+batch_size = 10
+include_certainty = true
+store_image_blob = true
+
+system_instruction = """
+Du bist ein Experte für Gebäude- und Dachanalyse anhand von Satellitenbildern.
+Antworte AUSSCHLIESSLICH im JSON-Format. Kein Markdown, kein Text drumherum, keine Codeblöcke.
+Wenn include_certainty aktiv ist, gib für jedes Feld zusätzlich ein <feldname>_certainty (0.0-1.0) an.
+"""
+
+# Prompt-Bausteine mit Platzhaltern (werden vom Skript befüllt)
+[vision.prompts]
+double_image = "Das Bild besteht aus zwei Hälften. Links (①): Reines Satellitenbild. Rechts (②): dasselbe Gebiet mit dem Zielgebäude rot umrandet und beschriftet. Analysiere NUR das markierte Gebäude."
+single_overlay = "Das Zielgebäude ist rot umrandet und beschriftet. Analysiere NUR dieses Gebäude."
+single_clean = "Das Zielgebäude befindet sich in der Bildmitte."
+scale_hint = "Bildausschnitt: {scale}x{scale} Meter bei {img_size}x{img_size} Pixeln."
+calibration_hint = "Das Referenzbild zeigt ein {ref_label} ({ref_dimensions}, {ref_area_sqm} m², {ref_din}). Nutze es zur Maßstab-Einschätzung."
+crop_hint = "Der Crop zeigt {crop_w}x{crop_h} Meter, 1:1 Pixel ohne Skalierung."
+
+[vision.roof_slope_multiplier]
+flat = 1.00
+pultdach = 1.03
+satteldach = 1.20
+satteldach_steil = 1.31
+walmdach = 1.12
+default = 1.10
+
+[vision.questions]
+roof_area_total_sqm = { type = "float", question = "Schätze die Gesamtdachfläche des Gebäudes in Quadratmetern. Nutze die Bildskala als Referenz." }
+roof_area_reasoning = { type = "string", question = "Erkläre kurz, wie du alle Referenzbilder und die Erklärungen und Werte dazu intelligent genutzt hast, um die gefragte Fläche präzise zu ermitteln." }
+roof_area_usable_sqm = { type = "float", question = "Schätze die nutzbare PV-Fläche in Quadratmetern. Abzüge: Hindernisse (Kamine, Dachfenster, Gauben, Antennen), Dachrand (mind. 50cm), verschattete Bereiche, zu steile oder ungünstig ausgerichtete Teilflächen." }
+potential_module_count = { type = "int", question = "Wie viele Standard-PV-Module (1.8m x 1.1m, Mindestabstand 20mm zwischen Modulen, 50cm Abstand zum Dachrand) passen auf die nutzbare Fläche? Berücksichtige die Dachform und -neigung." }
+pv_present = { type = "bool", question = "Ist Photovoltaik (PV) auf dem Dach installiert? Solarthermie ist KEIN PV." }
+roof_type = { type = "string", question = "Welcher Dachtyp: flat, satteldach, pultdach, walmdach, mansarddach, satteldach_steil?" }
+building_type = { type = "string", question = "Welcher dieser Begriffe trifft auf das Objekt zu: Einfamilienhaus, Doppelhaushälfte, Reihenhaus, Mehrfamilienhaus, Wohnblock, Scheune, Stall, Fabrikanlage, Lagerhalle, Werkstatt, Gewerbegebäude, Bürogebäude, Altbau, Neubau, Bungalow, Hochhaus, Kirche, öffentliches Gebäude, Schule, Kindergarten, Sporthalle, Garage, Carport, Gartenhaus, Supermarkt, Tankstelle." }
+dominant_orientation = { type = "string", question = "Hauptausrichtung der größten nutzbaren Dachfläche: N, S, E, W, NE, NW, SE, SW oder flat (bei Flachdach)." }
+shading_score = { type = "float", question = "Verschattungsgrad des Dachs durch umliegende Gebäude, Bäume oder Geländeerhebungen. 0.0 = keine erkennbare Verschattung, 1.0 = Dach komplett im Schatten." }
+
+[export]
+exclude_columns = ["sat_image_blob", "id"]

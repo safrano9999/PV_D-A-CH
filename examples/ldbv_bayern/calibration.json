@@ -1,0 +1,51 @@
+{
+  "source": "LDBV Bayern DOP 20cm",
+  "wms_url": "https://geoservices.bayern.de/od/wms/dop/v1/dop20?",
+  "wms_layer": "by_dop20c",
+  "resolution": "20cm",
+  "snap_date": "2026-03-15",
+  "snap_params": {
+    "srs": "EPSG:4326",
+    "image_size_px": 768,
+    "bbox_radius_m": 80,
+    "format": "image/jpeg"
+  },
+  "cases": [
+    {
+      "id": "hof_ffc",
+      "file": "hof_ffc.jpg",
+      "label": "FFC Hof - Fußballplatz",
+      "lat": 50.3110028,
+      "lon": 11.8981527,
+      "address": "Schleizer Straße, 95030 Hof",
+      "osm_id": 39838179,
+      "osm_timestamp": "2019-07-09T22:13:28Z",
+      "imagery_date_estimated": "2022-2024",
+      "ground_truth": {
+        "type": "soccer_pitch",
+        "din_norm": "DIN 68035 / FIFA",
+        "dimensions_m": "105 x 68",
+        "area_sqm": 7140,
+        "note": "Standardfeld mit Laufbahn. Linien klar sichtbar. Basketballplatz links oben."
+      }
+    },
+    {
+      "id": "berchtesgaden_01",
+      "file": "berchtesgaden_01.jpg",
+      "label": "Sportplatz Berchtesgaden - Leichtathletikstadion",
+      "lat": 47.6071842,
+      "lon": 12.9906306,
+      "address": "Berchtesgaden, 83471",
+      "osm_id": 28885430,
+      "osm_timestamp": "2025-02-14T12:40:09Z",
+      "imagery_date_estimated": "2022-2024",
+      "ground_truth": {
+        "type": "soccer_pitch_with_track",
+        "din_norm": "DIN 68035 / FIFA + 400m Laufbahn",
+        "dimensions_m": "105 x 68",
+        "area_sqm": 7140,
+        "note": "Fußballfeld mit 400m-Tartanbahn. Linien schwach sichtbar. Tribüne links."
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+requests
+sqlalchemy
+pymysql
+psycopg[binary]
+python-dotenv
+litellm
+OWSLib
+Pillow
+flask
