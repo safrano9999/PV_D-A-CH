@@ -1,0 +1,15 @@
+# Database
+DB_BACKEND=postgres
+DB_HOST=localhost
+DB_PORT=5432
+DB_USER=pvdach
+DB_PASSWORD=
+DB_NAME=pvdach
+
+# Server port
+PVDACH_PORT=1003
+
+# LiteLLM / OpenAI-compatible API
+OPENAI_API_BASE=http://127.0.0.1:4000/v1
+OPENAI_API_KEY=
+DEFAULT_MODEL=openai/gpt-5.4

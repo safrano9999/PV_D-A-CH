@@ -1,5 +1,9 @@
 """PV D-A-CH WebUI – Flask backend."""
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent / "functions"))
+
 import csv
 import io
 import json
@@ -8,7 +12,6 @@ import gc
 import threading
 import uuid
 from datetime import datetime
-from pathlib import Path
 
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file
 from PIL import Image

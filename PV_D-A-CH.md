@@ -111,7 +111,7 @@ Zu Beginn prüft das Skript die DB-Verbindung (gemäß `.env`). Klappt das, zeig
 - `examples/cases.toml`: Referenz-Examples (PV-positiv/negativ) pro Kartenquelle. Werden im `--interactive` Modus gesammelt.
 - `maps/`: Referenzbilder (Kalibrierung + Examples). Blobs 1:1 ohne Bearbeitung.
 - `install.py`: Python-Installer – venv anlegen/updaten, `--system-site-packages`, litellm immer upgraden
-- `skills/map-sources-finder/SKILL.md`: Agent-Skill zum Finden und Eintragen der besten Kartenquelle pro Region
+- `SKILL.md`: Agent-Skill zum Finden und Eintragen der besten Kartenquelle pro Region
 - `requirements.txt`: Python-Dependencies
 
 ## E. Peripherie
