@@ -2,8 +2,11 @@ requests
 sqlalchemy
 pymysql
 psycopg[binary]
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+jinja2>=3.1.0
 python-dotenv
 litellm
 OWSLib
 Pillow
-flask
+tomli; python_version < "3.11"
