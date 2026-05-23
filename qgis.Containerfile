@@ -1,6 +1,6 @@
 FROM docker.io/qgis/qgis:latest
 
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ENV DEBIAN_FRONTEND=noninteractive
 
 RUN set -eux; \
     . /etc/os-release; \
