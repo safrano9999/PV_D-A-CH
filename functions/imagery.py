@@ -3,6 +3,7 @@
 import base64
 import io
 import math
+import os
 import shutil
 import subprocess
 import time
@@ -290,6 +291,7 @@ def detect_source():
         if shared.VERBOSE:
             print("  [VERBOSE] Auto-Detection: qgis_process gefunden → qgis")
         return "qgis"
+
     for runtime in ["podman", "docker"]:
         try:
             result = subprocess.run(
@@ -316,6 +318,26 @@ def detect_source():
             if shared.VERBOSE:
                 print(f"  [VERBOSE] Auto-Detection: {runtime} nicht gefunden")
             continue
+
+    qgis_host = os.environ.get("QGIS_TS_HOSTNAME", "qgis")
+    qgis_user = os.environ.get("QGIS_TS_USER", "root")
+    if shutil.which("tailscale"):
+        try:
+            test = subprocess.run(
+                ["tailscale", "ssh", f"{qgis_user}@{qgis_host}", "python3", "-c", "print('ok')"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if test.returncode == 0 and "ok" in test.stdout:
+                if shared.VERBOSE:
+                    print(f"  [VERBOSE] Auto-Detection: QGIS via tailscale ssh {qgis_user}@{qgis_host}")
+                return "qgis"
+            elif shared.VERBOSE:
+                preview = test.stderr.strip().splitlines()[:3]
+                print(f"  [VERBOSE] Tailscale-QGIS nicht verfügbar → {' | '.join(preview)}")
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            if shared.VERBOSE:
+                print("  [VERBOSE] Tailscale-QGIS nicht erreichbar")
+
     if shared.VERBOSE:
         print("  [VERBOSE] Auto-Detection: kein QGIS → direct")
     return "direct"
@@ -580,8 +602,13 @@ sys.path.insert(0, "/usr/share/qgis/python")
 sys.path.insert(0, "/usr/share/qgis/python/plugins")
 
 from qgis.core import *
-from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QColor, QFont, QImage, QPainter
+import base64
+try:
+    from qgis.PyQt.QtCore import QByteArray, QBuffer, QIODevice, QSize, Qt
+    from qgis.PyQt.QtGui import QColor, QFont, QImage, QPainter
+except ImportError:
+    from PyQt5.QtCore import QByteArray, QBuffer, QIODevice, QSize, Qt
+    from PyQt5.QtGui import QColor, QFont, QImage, QPainter
 
 app = QgsApplication([], False)
 app.setPrefixPath("/usr", True)
@@ -670,7 +697,8 @@ render2.waitForFinished()
 img_overlay = render2.renderedImage()
 
 # ─── Zusammenkleben: Overlay links, Clean rechts ───
-combined = QImage(size * 2, size, QImage.Format_RGB32)
+image_format = getattr(QImage, "Format_RGB32", QImage.Format.Format_RGB32)
+combined = QImage(size * 2, size, image_format)
 painter = QPainter(combined)
 painter.drawImage(0, 0, img_overlay)
 painter.drawImage(size, 0, img_clean)
@@ -678,6 +706,12 @@ painter.end()
 
 pathlib.Path("/data/qgis_output").mkdir(parents=True, exist_ok=True)
 combined.save("/data/qgis_output/{output_path}")
+payload = QByteArray()
+buffer = QBuffer(payload)
+write_only = getattr(QIODevice, "WriteOnly", QIODevice.OpenModeFlag.WriteOnly)
+buffer.open(write_only)
+combined.save(buffer, "PNG")
+print("PV_QGIS_IMAGE_BASE64:" + base64.b64encode(bytes(payload)).decode("ascii"))
 print(f"OK: /data/qgis_output/{output_path}")
 app.exitQgis()
 """
@@ -691,16 +725,24 @@ app.exitQgis()
     if result.returncode != 0:
         raise RuntimeError(f"QGIS Fehler: {result.stderr}")
 
+    for line in result.stdout.splitlines():
+        if line.startswith("PV_QGIS_IMAGE_BASE64:"):
+            payload = line.split(":", 1)[1].strip()
+            return Image.open(io.BytesIO(base64.b64decode(payload)))
+
     local_path = Path("qgis_output") / output_path
     return Image.open(local_path)
 
 
 def _run_qgis_script(script):
-    """Run embedded PyQGIS script locally, via podman, or via docker."""
+    """Run embedded PyQGIS script locally, via tailscale ssh, podman, or docker."""
+    qgis_host = os.environ.get("QGIS_TS_HOSTNAME", "qgis")
+    qgis_user = os.environ.get("QGIS_TS_USER", "root")
     commands = [
         ["python3", "-c", script],
         ["podman", "exec", "qgis", "python3", "-c", script],
         ["docker", "exec", "qgis", "python3", "-c", script],
+        ["tailscale", "ssh", f"{qgis_user}@{qgis_host}", "python3", "-c", script],
     ]
 
     last_result = None
