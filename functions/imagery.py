@@ -739,19 +739,20 @@ def _run_qgis_script(script):
     qgis_host = os.environ.get("QGIS_TS_HOSTNAME", "qgis")
     qgis_user = os.environ.get("QGIS_TS_USER", "root")
     commands = [
-        ["python3", "-c", script],
-        ["podman", "exec", "qgis", "python3", "-c", script],
-        ["docker", "exec", "qgis", "python3", "-c", script],
-        ["tailscale", "ssh", f"{qgis_user}@{qgis_host}", "python3", "-c", script],
+        (["python3", "-c", script], None),
+        (["podman", "exec", "qgis", "python3", "-c", script], None),
+        (["docker", "exec", "qgis", "python3", "-c", script], None),
+        (["tailscale", "ssh", f"{qgis_user}@{qgis_host}", "python3", "-"], script),
     ]
 
     last_result = None
     last_error = None
 
-    for cmd in commands:
+    for cmd, stdin in commands:
         try:
             result = subprocess.run(
                 cmd,
+                input=stdin,
                 capture_output=True,
                 text=True,
                 timeout=120,
