@@ -30,9 +30,3 @@ PV_DACH_LITELLM_MODEL=gemini/gemini-flash-lite-latest
 
 # QGIS Tailscale hostname
 QGIS_TS_HOSTNAME=qgis
-
-# QGIS Tailscale state backend
-QGIS_TS_STATE=mem:
-
-# QGIS Tailscale extra up arguments
-QGIS_TS_EXTRA_ARGS=

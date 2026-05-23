@@ -3,10 +3,9 @@ set -euo pipefail
 
 TS_AUTHKEY="${QGIS_TS_AUTHKEY:-${TS_AUTHKEY:-}}"
 TS_SOCKET="${QGIS_TS_SOCKET:-${TS_SOCKET:-/tmp/tailscaled.sock}}"
-TS_STATE="${QGIS_TS_STATE:-${TS_STATE:-mem:}}"
+TS_STATE="mem:"
 TS_HOSTNAME="${QGIS_TS_HOSTNAME:-${TS_HOSTNAME:-qgis}}"
 TS_TUN="${QGIS_TS_TUN:-${TS_TUN:-tailscale0}}"
-TS_EXTRA_ARGS="${QGIS_TS_EXTRA_ARGS:-${TS_EXTRA_ARGS:-}}"
 
 if [ -n "$TS_AUTHKEY" ]; then
     tailscaled --state="$TS_STATE" --socket="$TS_SOCKET" --tun="$TS_TUN" &
@@ -17,16 +16,10 @@ if [ -n "$TS_AUTHKEY" ]; then
         sleep 1
     done
 
-    extra_args=()
-    if [ -n "${TS_EXTRA_ARGS:-}" ]; then
-        read -r -a extra_args <<< "$TS_EXTRA_ARGS"
-    fi
-
     tailscale --socket="$TS_SOCKET" up \
         --ssh \
         --auth-key="$TS_AUTHKEY" \
-        --hostname="$TS_HOSTNAME" \
-        "${extra_args[@]}"
+        --hostname="$TS_HOSTNAME"
 
     cleanup() {
         tailscale --socket="$TS_SOCKET" logout >/dev/null 2>&1 || true
