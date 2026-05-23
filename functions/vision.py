@@ -1,8 +1,6 @@
 """Vision: prompt building, proxy analysis, roof slope correction."""
 
 import json
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 import shared
@@ -23,11 +21,17 @@ def _dump_openai_compatible_request(url, headers, payload):
     (debug_dir / "last_request.meta").write_text(
         "\n".join([
             f"url={url}",
-            *(f"header:{key}={value}" for key, value in headers.items()),
+            *(f"header:{key}={_safe_header_value(key, value)}" for key, value in headers.items()),
             f"payload_bytes={len(payload_json.encode('utf-8'))}",
         ]) + "\n",
         encoding="utf-8",
     )
+
+
+def _safe_header_value(key, value):
+    if key.lower() == "authorization":
+        return "Bearer ***"
+    return value
 
 
 def _call_openai_compatible(model, messages, timeout):
@@ -36,49 +40,32 @@ def _call_openai_compatible(model, messages, timeout):
     if not api_base:
         raise RuntimeError("OpenAI-compatible API base is empty.")
 
-    api_key = (
-        env.get("LITELLM_API_KEY", "")
-        or env.get("OPENAI_API_KEY", "")
-        or env.get("OPENAI_KEY", "")
-    ).strip()
     payload = {
         "model": _normalize_openai_model(model),
         "messages": messages,
         "stream": False,
     }
 
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
     url = f"{api_base}/chat/completions"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer ***" if shared.get_openai_compatible_api_key(env) else "",
+    }
     _dump_openai_compatible_request(url, headers, payload)
 
-    request = urllib.request.Request(
-        url=url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
+    try:
+        client = shared.get_openai_compatible_client(env, timeout=timeout)
+        response = client.chat.completions.create(**payload)
+    except Exception as exc:
+        raise RuntimeError(f"OpenAI-compatible API error from {api_base}/chat/completions: {exc}") from exc
 
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        error_body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(
-            f"OpenAI-compatible API error {exc.code} from {api_base}/chat/completions: {error_body[:400]}"
-        ) from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(
-            f"Could not reach OpenAI-compatible API at {api_base}: {exc}"
-        ) from exc
-
-    parsed = json.loads(body)
-    try:
-        return parsed["choices"][0]["message"]["content"].strip()
-    except (KeyError, IndexError, TypeError) as exc:
-        raise RuntimeError(f"Unexpected OpenAI-compatible response: {body[:400]}") from exc
+        content = response.choices[0].message.content
+    except (AttributeError, IndexError, TypeError) as exc:
+        raise RuntimeError(f"Unexpected OpenAI-compatible response: {response!r}") from exc
+    if isinstance(content, list):
+        content = "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
+    return (content or "").strip()
 
 
 def build_prompt(config, calibration_info=None, crop_info=None,

@@ -42,7 +42,7 @@ def run_vision_pipeline(engine, args, config):
     """Vision-Pipeline: Bild holen → analysieren → DB-Writeback."""
     interactive = getattr(args, "interactive", False)
     if not args.picsonly:
-        shared.load_api_keys()
+        shared.ensure_openai_compatible_api()
     imagery_cfg = config["imagery"]
     vision_cfg = config["vision"]
     store_blob = vision_cfg.get("store_image_blob", False) or args.yard

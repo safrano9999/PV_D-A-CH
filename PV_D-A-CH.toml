@@ -37,7 +37,7 @@ calibration = true
 overlay_crop = false
 plain_crop = false
 [vision]
-model = "gemini/gemini-flash-lite-latest"
+model = "deepseek-v4-flash"
 fallback_models = []
 max_retries = 1
 request_timeout = 300

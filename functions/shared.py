@@ -22,7 +22,7 @@ OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 CONFIG_FILE = "PV_D-A-CH.toml"
 MAP_SOURCES_FILE = "map_sources.toml"
 OPENAI_COMPATIBLE_BASE_KEYS = ("OPENAI_API_BASE", "OPENAI_BASE_URL", "OPENAI_URL")
-DEFAULT_MODEL_ENV_KEYS = ("PV_DACH_LITELLM_MODEL", "DEFAULT_MODEL", "PV_DEFAULT_MODEL")
+DEFAULT_MODEL_ENV_KEYS = ("PV_DACH_LITELLM_MODEL",)
 
 # ─── Mutable Globals (set from main, read everywhere via shared.VERBOSE) ──
 
@@ -69,6 +69,42 @@ def get_openai_compatible_api_base(env=None):
             litellm_url = f"{litellm_url}/v1"
         return litellm_url.rstrip("/")
     return ""
+
+
+def get_openai_compatible_api_key(env=None):
+    """Return the configured OpenAI-compatible bearer key, if any."""
+    env = env or get_merged_env()
+    return _env_value(env, "LITELLM_API_KEY", "OPENAI_API_KEY", "OPENAI_KEY")
+
+
+def ensure_openai_compatible_api(env=None):
+    """Validate that the proxy route needed by vision calls is configured."""
+    env = env or get_merged_env()
+    api_base = get_openai_compatible_api_base(env)
+    if not api_base:
+        raise RuntimeError("LITELLM_URL or OPENAI-compatible API base is not configured.")
+    return {
+        "api_base": api_base,
+        "has_api_key": bool(get_openai_compatible_api_key(env)),
+    }
+
+
+def get_openai_compatible_client(env=None, timeout=None):
+    """Return an OpenAI SDK client configured for the OpenAI-compatible proxy."""
+    env = env or get_merged_env()
+    info = ensure_openai_compatible_api(env)
+    api_key = get_openai_compatible_api_key(env) or "not-needed"
+    try:
+        from openai import OpenAI
+    except ImportError as exc:
+        raise RuntimeError("Python package 'openai' is required for vision calls.") from exc
+    kwargs = {
+        "api_key": api_key,
+        "base_url": info["api_base"],
+    }
+    if timeout:
+        kwargs["timeout"] = timeout
+    return OpenAI(**kwargs)
 
 
 def use_openai_compatible_api(env=None):

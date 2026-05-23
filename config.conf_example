@@ -25,8 +25,8 @@ PV_DACH_DB_NAME=pv_dach
 # PV_D-A-CH database user
 PV_DACH_DB_USER=pv_dach
 
-# PV_D-A-CH default LiteLLM proxy model
-PV_DACH_LITELLM_MODEL=gemini/gemini-flash-lite-latest
+# PV_D-A-CH default LiteLLM proxy vision model
+PV_DACH_LITELLM_MODEL=deepseek-v4-flash
 
 # QGIS Tailscale hostname
 QGIS_TS_HOSTNAME=qgis

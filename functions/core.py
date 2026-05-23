@@ -247,7 +247,7 @@ def run_pipeline(jobs, job_id, ids, options, engine, config_loader):
     try:
         if do_vision:
             import shared
-            shared.load_api_keys()
+            shared.ensure_openai_compatible_api()
 
         log(jobs, job_id, f"Pipeline: {len(ids)} Adressen")
         log(jobs, job_id, f"Imagery: {do_imagery}, Vision: {do_vision}")
