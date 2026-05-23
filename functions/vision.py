@@ -1,7 +1,6 @@
-"""Vision: Prompt-Bau, LiteLLM-Analyse, Roof Slope Correction."""
+"""Vision: prompt building, proxy analysis, roof slope correction."""
 
 import json
-import os
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -11,8 +10,6 @@ from imagery import _image_to_b64
 
 
 def _normalize_openai_model(model):
-    if model.startswith("openai/"):
-        return model.split("/", 1)[1]
     return model
 
 
@@ -39,7 +36,11 @@ def _call_openai_compatible(model, messages, timeout):
     if not api_base:
         raise RuntimeError("OpenAI-compatible API base is empty.")
 
-    api_key = (env.get("OPENAI_API_KEY", "") or env.get("OPENAI_KEY", "")).strip()
+    api_key = (
+        env.get("LITELLM_API_KEY", "")
+        or env.get("OPENAI_API_KEY", "")
+        or env.get("OPENAI_KEY", "")
+    ).strip()
     payload = {
         "model": _normalize_openai_model(model),
         "messages": messages,
@@ -78,34 +79,6 @@ def _call_openai_compatible(model, messages, timeout):
         return parsed["choices"][0]["message"]["content"].strip()
     except (KeyError, IndexError, TypeError) as exc:
         raise RuntimeError(f"Unexpected OpenAI-compatible response: {body[:400]}") from exc
-
-
-def _call_litellm(model, messages, timeout, provider):
-    import litellm
-
-    call_kwargs = {
-        "model": model,
-        "messages": messages,
-        "timeout": timeout,
-    }
-
-    if model.startswith("ollama/"):
-        call_kwargs["api_base"] = "http://localhost:11434"
-    elif model.startswith("kilocode/"):
-        call_kwargs["model"] = f"openai/{model.split('/', 1)[1]}"
-        call_kwargs["api_base"] = "https://api.kilo.ai/api/gateway/"
-        call_kwargs["api_key"] = os.environ.get("KILOCODE_API_KEY", "")
-    else:
-        keys = shared.PROVIDER_KEYS.get(provider, [])
-        if keys:
-            idx = shared.KEY_INDEX.get(provider, 0)
-            call_kwargs["api_key"] = keys[idx]
-
-    litellm.cache = None  # Kein Response-Cache — base64-Payloads würden RAM fressen
-    response = litellm.completion(**call_kwargs)
-    result = response.choices[0].message.content.strip()
-    del response
-    return result
 
 
 def build_prompt(config, calibration_info=None, crop_info=None,
@@ -185,7 +158,9 @@ def build_prompt(config, calibration_info=None, crop_info=None,
 def analyze_image_vision(image, config, osm_context=None,
                          calibration_info=None, crop_info=None,
                          extra_image_labels=None):
-    """Sendet EIN Grid-Bild an LiteLLM Vision-Modell. Gibt (result_dict, used_model) oder (None, None) zurück.
+    """Send one grid image to the configured proxy model.
+
+    Returns (result_dict, used_model) or (None, None).
     Das Bild enthält alle Panels (clean, overlay, calibration, references, crop) als nummerierte Kacheln.
     extra_image_labels: Liste von (label_str, nummer) für die Panels ab ③."""
     vision_cfg = config["vision"]
@@ -226,32 +201,16 @@ def analyze_image_vision(image, config, osm_context=None,
     del img_b64
 
     for model in models:
-        # Provider aus Modellname ableiten (z.B. "anthropic/claude-haiku-4-5" → "anthropic")
-        provider = model.split("/")[0] if "/" in model else ""
-
         for attempt in range(vision_cfg.get("max_retries", 3)):
             try:
                 if shared.VERBOSE:
-                    key_info = ""
-                    keys = shared.PROVIDER_KEYS.get(provider, [])
-                    if len(keys) > 1:
-                        idx = shared.KEY_INDEX.get(provider, 0)
-                        key_info = f" [key {idx+1}/{len(keys)}]"
-                    print(f"  [VERBOSE] → {model}{key_info} (Versuch {attempt+1}/{vision_cfg.get('max_retries', 3)})")
+                    print(f"  [VERBOSE] → {model} (Versuch {attempt+1}/{vision_cfg.get('max_retries', 3)})")
 
-                if shared.use_openai_compatible_api():
-                    content = _call_openai_compatible(
-                        model=model,
-                        messages=messages,
-                        timeout=vision_cfg["request_timeout"],
-                    )
-                else:
-                    content = _call_litellm(
-                        model=model,
-                        messages=messages,
-                        timeout=vision_cfg["request_timeout"],
-                        provider=provider,
-                    )
+                content = _call_openai_compatible(
+                    model=model,
+                    messages=messages,
+                    timeout=vision_cfg["request_timeout"],
+                )
                 content = content.strip()
                 if content.startswith("```"):
                     content = content.split("\n", 1)[1] if "\n" in content else content[3:]
@@ -271,18 +230,6 @@ def analyze_image_vision(image, config, osm_context=None,
                 print(f"  ⚠ {model} JSON-Parse-Fehler (Versuch {attempt+1}): {e}")
                 continue
             except Exception as e:
-                if (
-                    not shared.use_openai_compatible_api()
-                    and e.__class__.__name__ == "RateLimitError"
-                ):
-                    keys = shared.PROVIDER_KEYS.get(provider, [])
-                    nxt = shared.KEY_INDEX.get(provider, 0) + 1
-                    if nxt < len(keys):
-                        shared.KEY_INDEX[provider] = nxt
-                        print(f"  ⚠ Rate limit – rotiert zu {provider} Key {nxt+1}/{len(keys)}")
-                        continue
-                    print(f"  ⚠ {model} Rate limit, alle Keys aufgebraucht")
-                    break  # nächstes Modell in der Fallback-Kette
                 print(f"  ⚠ {model} fehlgeschlagen (Versuch {attempt+1}): {e}")
                 continue
         print(f"  ✘ {model} aufgegeben")

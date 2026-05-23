@@ -3,7 +3,6 @@
 from python_header import get  # noqa: F401 — loads .env
 
 import os
-import re as _re
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -23,13 +22,11 @@ OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 CONFIG_FILE = "PV_D-A-CH.toml"
 MAP_SOURCES_FILE = "map_sources.toml"
 OPENAI_COMPATIBLE_BASE_KEYS = ("OPENAI_API_BASE", "OPENAI_BASE_URL", "OPENAI_URL")
-DEFAULT_MODEL_ENV_KEYS = ("DEFAULT_MODEL", "PV_DEFAULT_MODEL")
+DEFAULT_MODEL_ENV_KEYS = ("PV_DACH_LITELLM_MODEL", "DEFAULT_MODEL", "PV_DEFAULT_MODEL")
 
 # ─── Mutable Globals (set from main, read everywhere via shared.VERBOSE) ──
 
 VERBOSE = False
-PROVIDER_KEYS = {}  # provider → [key1, key2, ...]
-KEY_INDEX = {}      # provider → index des aktiven Keys
 
 TYPE_MAP = {
     "float": "FLOAT",
@@ -47,13 +44,30 @@ def get_merged_env():
     return dict(os.environ)
 
 
+def _env_value(env, *keys):
+    for key in keys:
+        value = (env.get(key) or "").strip().strip('"').strip("'")
+        if value:
+            return value
+    return ""
+
+
 def get_openai_compatible_api_base(env=None):
     """Return the configured OpenAI-compatible base URL, if any."""
     env = env or get_merged_env()
     for key in OPENAI_COMPATIBLE_BASE_KEYS:
-        value = (env.get(key) or "").strip().strip('"').strip("'")
+        value = _env_value(env, key)
         if value:
             return value.rstrip("/")
+
+    litellm_url = _env_value(env, "LITELLM_URL").rstrip("/")
+    litellm_port = _env_value(env, "LITELLM_PORT")
+    if litellm_url:
+        if litellm_port:
+            litellm_url = f"{litellm_url}:{litellm_port}"
+        if not litellm_url.endswith("/v1"):
+            litellm_url = f"{litellm_url}/v1"
+        return litellm_url.rstrip("/")
     return ""
 
 
@@ -75,22 +89,28 @@ def get_default_model_override(env=None):
 def load_env():
     import sys
     env = get_merged_env()
-    db_url = (env.get("DATABASE_URL") or env.get("DB_URL") or "").strip()
-    backend = normalize_db_backend(env.get("DB_BACKEND") or env.get("DB_DIALECT") or "")
+    db_url = _env_value(env, "PV_DACH_DATABASE_URL", "DATABASE_URL")
+    backend = normalize_db_backend(_env_value(env, "PV_DACH_DB_BACKEND", "DB_BACKEND", "DB_DIALECT"))
     if db_url:
         return {
             "backend": backend or backend_from_url(db_url),
             "url": db_url,
         }
 
-    required = ("DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME")
-    missing = [k for k in required if not env.get(k)]
+    db_values = {
+        "host": _env_value(env, "PV_DACH_DB_HOST", "DB_HOST"),
+        "port": _env_value(env, "PV_DACH_DB_PORT", "DB_PORT"),
+        "user": _env_value(env, "PV_DACH_DB_USER", "DB_USER"),
+        "password": _env_value(env, "PV_DACH_DB_PASSWORD", "DB_PASSWORD"),
+        "database": _env_value(env, "PV_DACH_DB_NAME", "DB_NAME"),
+    }
+    missing = [f"PV_DACH_DB_{name.upper()}" for name, value in db_values.items() if not value]
     if missing:
         print(f"✘ Fehlende Env-Variablen: {', '.join(missing)}")
         sys.exit(1)
 
-    host = env["DB_HOST"].strip()
-    port = int(env["DB_PORT"].strip())
+    host = db_values["host"]
+    port = int(db_values["port"])
 
     if not backend:
         backend = "postgresql" if port == 5432 else "mysql"
@@ -99,9 +119,9 @@ def load_env():
         "backend": backend,
         "host": host,
         "port": port,
-        "user": env["DB_USER"],
-        "password": env["DB_PASSWORD"],
-        "database": env["DB_NAME"],
+        "user": db_values["user"],
+        "password": db_values["password"],
+        "database": db_values["database"],
     }
 
 
@@ -147,7 +167,7 @@ def default_db_port(backend):
 def db_backend_name():
     """Return the normalized backend name from merged env."""
     env = get_merged_env()
-    return normalize_db_backend(env.get("DB_BACKEND") or env.get("DB_DIALECT") or "") or "mysql"
+    return normalize_db_backend(_env_value(env, "PV_DACH_DB_BACKEND", "DB_BACKEND", "DB_DIALECT")) or "mysql"
 
 
 def numeric_prefix_sort_expr(column_name):
@@ -233,127 +253,7 @@ def get_map_source(plz, country):
     return result
 
 
-# ─── API Keys ────────────────────────────────────────────────────────
-
-
-def load_api_keys():
-    """Lädt API-Keys aus gemergter Env-Sicht in os.environ für LiteLLM.
-    Unterstützt Key-Rotation: ANTHROPIC_API_KEY, ANTHROPIC_API_KEY_2, _3, ..."""
-    global PROVIDER_KEYS, KEY_INDEX
-    env = get_merged_env()
-
-    loaded = []
-    for k, v in env.items():
-        if k.endswith("_API_KEY") or _re.match(r'.+_API_KEY_\d+$', k):
-            if v and k not in os.environ:
-                os.environ[k] = v
-                loaded.append(k)
-
-    _env_to_provider = {"gemini": "gemini", "openai": "openai", "anthropic": "anthropic",
-                        "groq": "groq", "mistral": "mistral", "xai": "xai"}
-    buckets = {}
-    for k, v in os.environ.items():
-        if not v:
-            continue
-        m = _re.match(r'^(.+?)_API_KEY(?:_(\d+))?$', k)
-        if not m:
-            continue
-        raw = m.group(1).lower()
-        provider = _env_to_provider.get(raw, raw)
-        idx = int(m.group(2)) if m.group(2) else 0
-        buckets.setdefault(provider, {})[idx] = v
-
-    PROVIDER_KEYS = {p: [v for _, v in sorted(d.items())] for p, d in buckets.items()}
-    KEY_INDEX = {p: 0 for p in PROVIDER_KEYS}
-
-    if VERBOSE:
-        print(f"  [VERBOSE] API-Keys geladen: {', '.join(loaded) if loaded else 'keine neuen'}")
-        multi = {p: len(ks) for p, ks in PROVIDER_KEYS.items() if len(ks) > 1}
-        if multi:
-            print(f"  [VERBOSE] Key-Rotation aktiv: {multi}")
-        present = [f"{p}({len(ks)})" for p, ks in PROVIDER_KEYS.items()]
-        print(f"  [VERBOSE] Provider: {', '.join(present) if present else 'keine'}")
-
-
 # ─── Model Discovery ─────────────────────────────────────────────
-
-
-_ENV_TO_PROVIDER = {"google": "gemini"}
-
-_NON_LLM_KEYS = frozenset({
-    "OSM_API_TOKEN", "VISION_API_TOKEN", "TILE_PROVIDER_API_TOKEN",
-})
-
-_SKIP_PATTERNS = ("embed", "tts", "dall-e", "whisper", "moderat", "audio",
-                  "realtime", "image", "search", "computer", "live")
-
-
-def _parse_providers_from_env(env=None):
-    """Scan merged env for *_API_KEY entries → {provider: primary_key}."""
-    env = env or get_merged_env()
-    providers = {}
-    for key, value in env.items():
-        if not key.endswith("_API_KEY") or not value:
-            continue
-        if key in _NON_LLM_KEYS:
-            continue
-        raw = key.removesuffix("_API_KEY").lower()
-        provider = _ENV_TO_PROVIDER.get(raw, raw)
-        providers[provider] = value
-    return providers
-
-
-def _get_models_for_provider(provider):
-    """Get chat models for a provider via litellm registry."""
-    try:
-        import litellm
-        all_models = litellm.models_by_provider.get(provider, [])
-        prefix = f"{provider}/"
-        bare = [m[len(prefix):] if m.startswith(prefix) else m for m in all_models]
-        known = set(litellm.model_cost.keys())
-        chat = [m for m in bare if f"{provider}/{m}" in known or m in known]
-        return sorted(m for m in chat if not any(s in m.lower() for s in _SKIP_PATTERNS))
-    except Exception:
-        return []
-
-
-def get_kilocode_models(api_key):
-    """Fetch available models from Kilo.ai API."""
-    try:
-        import urllib.request
-        import json
-        req = urllib.request.Request(
-            "https://api.kilo.ai/api/gateway/models",
-            headers={"Authorization": f"Bearer {api_key}"}
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read())
-        models = []
-        for m in (data.get("data", data) if isinstance(data, dict) else data):
-            model_id = m.get("id", "") if isinstance(m, dict) else str(m)
-            if model_id:
-                models.append(model_id)
-        return sorted(m for m in models if not any(s in m.lower() for s in _SKIP_PATTERNS))
-    except Exception:
-        return []
-
-
-def get_ollama_models():
-    """Detect Ollama models via podman/docker/local."""
-    import subprocess
-    for cmd in [["podman", "exec", "ollama", "ollama", "list"],
-                ["docker", "exec", "ollama", "ollama", "list"],
-                ["ollama", "list"]]:
-        try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-            if result.returncode != 0:
-                continue
-            models = [line.split()[0] for line in result.stdout.strip().splitlines()[1:] if line.split()]
-            if models:
-                return sorted(models)
-        except Exception:
-            pass
-    return []
 
 
 def _group_model_ids(model_ids):
@@ -420,7 +320,7 @@ def get_openai_compatible_models(env=None):
 
     url = f"{base}/models"
     headers = {}
-    api_key = (env.get("OPENAI_API_KEY") or "").strip()
+    api_key = _env_value(env, "LITELLM_API_KEY", "OPENAI_API_KEY", "OPENAI_KEY")
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
@@ -443,61 +343,20 @@ def get_openai_compatible_models(env=None):
 
 
 def build_model_registry():
-    """Build {provider: [model1, model2, ...]} from env keys + ollama + kilocode.
-    Calls load_api_keys() first to ensure env is populated."""
+    """Build {provider: [model1, model2, ...]} from proxy discovery + TOML defaults."""
     env = get_merged_env()
-
-    if use_openai_compatible_api(env):
-        discovered = get_openai_compatible_models(env)
-        configured = _configured_model_ids()
-        registry = _group_model_ids(discovered + configured)
-
-        if VERBOSE:
-            base = get_openai_compatible_api_base(env)
-            print(f"  [VERBOSE] OpenAI-compatible API aktiv: {base}")
-            print(f"  [VERBOSE] OpenAI-compatible API Modelle: {len(discovered)} entdeckt, {len(configured)} konfiguriert")
-            for p, ms in registry.items():
-                print(f"  [VERBOSE] {p}: {len(ms)} models")
-        return registry
-
-    load_api_keys()
-
-    registry = {}
-    providers = _parse_providers_from_env(env)
-
-    for provider, api_key in providers.items():
-        if provider == "kilocode":
-            models = get_kilocode_models(api_key)
-            if models:
-                registry["kilocode"] = models
-            continue
-        models = _get_models_for_provider(provider)
-        if models:
-            registry[provider] = models
-
-    # Ollama (local)
-    ollama = get_ollama_models()
-    if ollama:
-        registry["ollama"] = ollama
+    discovered = get_openai_compatible_models(env)
+    configured = _configured_model_ids()
+    registry = _group_model_ids(discovered + configured)
 
     if VERBOSE:
+        base = get_openai_compatible_api_base(env) or "not configured"
+        print(f"  [VERBOSE] OpenAI-compatible API: {base}")
+        print(f"  [VERBOSE] Modelle: {len(discovered)} entdeckt, {len(configured)} konfiguriert")
         for p, ms in registry.items():
             print(f"  [VERBOSE] {p}: {len(ms)} models")
 
     return registry
-
-
-def rotate_key(provider):
-    """Rotate to next API key for provider. Returns (new_key, key_num, total) or None."""
-    keys = PROVIDER_KEYS.get(provider, [])
-    if len(keys) <= 1:
-        return None
-    nxt = KEY_INDEX.get(provider, 0) + 1
-    if nxt >= len(keys):
-        return None
-    KEY_INDEX[provider] = nxt
-    os.environ[f"{provider.upper()}_API_KEY"] = keys[nxt]
-    return keys[nxt], nxt + 1, len(keys)
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────

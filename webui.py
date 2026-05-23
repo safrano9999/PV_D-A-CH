@@ -65,7 +65,7 @@ ensure_runtime_columns(engine)
 ensure_osm_columns(engine, config)
 ensure_vision_columns(engine, config)
 
-# Build model registry from env keys + ollama + kilocode
+# Build model registry from the configured OpenAI-compatible proxy.
 MODEL_REGISTRY = shared.build_model_registry()
 print(f"Providers: {', '.join(f'{p}({len(ms)})' for p, ms in MODEL_REGISTRY.items())}")
 
@@ -682,4 +682,5 @@ if __name__ == "__main__":
     configured_port = config.get("webui", {}).get("port", 5000)
     env = shared.get_merged_env()
     port = int((env.get("PV_DACH_PORT") or configured_port))
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    host = env.get("HOST") or "127.0.0.1"
+    uvicorn.run(app, host=host, port=port)
