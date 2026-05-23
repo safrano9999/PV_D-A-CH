@@ -742,7 +742,10 @@ def _run_qgis_script(script):
         (["python3", "-c", script], None),
         (["podman", "exec", "qgis", "python3", "-c", script], None),
         (["docker", "exec", "qgis", "python3", "-c", script], None),
-        (["tailscale", "ssh", f"{qgis_user}@{qgis_host}", "python3", "-"], script),
+        ([
+            "tailscale", "ssh", f"{qgis_user}@{qgis_host}",
+            "env", "PYTHONPATH=/usr/share/qgis/python", "python3", "-"
+        ], script),
     ]
 
     last_result = None
