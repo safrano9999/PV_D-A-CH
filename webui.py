@@ -384,9 +384,15 @@ async def api_osm_run(request: Request):
     data = await request.json()
     country = data.get("country", "DE")
     plz = data.get("plz", "")
+    plz_items = [p.strip() for p in plz.split(",") if p.strip()]
+    try:
+        plz_sleep = max(0, int(data.get("plz_sleep") or 0))
+    except (TypeError, ValueError):
+        plz_sleep = 0
 
     def stream():
         import sys as _sys
+        import time as _time
         from io import StringIO
 
         old_stdout = _sys.stdout
@@ -401,7 +407,11 @@ async def api_osm_run(request: Request):
             ensure_schema(engine, meta)
             ensure_osm_columns(engine, config)
 
-            for plz_single in [p.strip() for p in plz.split(",")]:
+            if not plz_items:
+                yield "Fehler: keine PLZ angegeben\n"
+                return
+
+            for idx, plz_single in enumerate(plz_items):
                 yield f"Import PLZ {plz_single} ({country})...\n"
                 try:
                     osm_import(engine, plz_single, country, config)
@@ -413,6 +423,9 @@ async def api_osm_run(request: Request):
                     buf.seek(0)
                 except Exception as e:
                     yield f"Fehler bei {plz_single}: {e}\n"
+                if plz_sleep and idx < len(plz_items) - 1:
+                    yield f"Warte {plz_sleep}s...\n"
+                    _time.sleep(plz_sleep)
 
             yield "\nImport abgeschlossen.\n"
         finally:

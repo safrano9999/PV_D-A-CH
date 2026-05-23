@@ -1,6 +1,6 @@
 """OSM / Overpass: Adress-Import, Geometrie-Matching, Extra-Tags."""
 
-import sys
+import re
 import time
 from datetime import datetime, timezone
 
@@ -9,6 +9,12 @@ from sqlalchemy import text
 
 import shared
 from db import add_column, get_column_names
+
+
+OVERPASS_HEADERS = {
+    "Accept": "application/json",
+    "User-Agent": "PV-D-A-CH OSM importer",
+}
 
 
 def parse_osm_extra_tags(config):
@@ -20,11 +26,97 @@ def parse_osm_extra_tags(config):
     return [(tag, tag.replace(":", "_")) for tag in tags]
 
 
+def _clean_country(country):
+    value = str(country or "").strip().upper()
+    if value not in {"AT", "CH", "DE"}:
+        raise ValueError(f"Unsupported country for OSM import: {country!r}")
+    return value
+
+
+def _clean_postcode(plz):
+    value = str(plz or "").strip()
+    if not value:
+        raise ValueError("PLZ fehlt")
+    if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z *-]{0,31}", value):
+        raise ValueError(f"Unsupported PLZ pattern for OSM import: {plz!r}")
+    return value
+
+
+def _overpass_escape(value):
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _overpass_selector(tag, value):
+    if "*" in value:
+        pattern = "^" + re.escape(value).replace(r"\*", ".*") + "$"
+        return f'["{tag}"~"{_overpass_escape(pattern)}"]'
+    return f'["{tag}"="{_overpass_escape(value)}"]'
+
+
+def _summarize_overpass_error(response):
+    text = response.text.strip()
+    if not text:
+        return ""
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = " ".join(text.split())
+    return f" - {text[:500]}"
+
+
+def _request_overpass(query, label):
+    if shared.VERBOSE:
+        print(f"  [VERBOSE] Overpass-URL: {shared.OVERPASS_URL}")
+        print(f"  [VERBOSE] Query ({label}):\n{query}")
+
+    try:
+        resp = requests.post(
+            shared.OVERPASS_URL,
+            data={"data": query},
+            headers=OVERPASS_HEADERS,
+            timeout=120,
+        )
+        resp.raise_for_status()
+    except requests.RequestException as e:
+        detail = ""
+        response = getattr(e, "response", None)
+        if response is not None:
+            detail = _summarize_overpass_error(response)
+        raise RuntimeError(f"Overpass-Fehler ({label}): {e}{detail}") from e
+
+    try:
+        data = resp.json()
+    except ValueError as e:
+        raise RuntimeError(f"Overpass lieferte kein JSON ({label})") from e
+
+    if shared.VERBOSE:
+        print(f"  [VERBOSE] HTTP {resp.status_code}, {len(resp.content)} bytes")
+    return data.get("elements", [])
+
+
+def _split_osm_elements(elements):
+    address_elements = []
+    building_ways = []
+
+    for el in elements:
+        tags = el.get("tags", {})
+        has_address = "addr:street" in tags and "addr:housenumber" in tags
+        if has_address:
+            address_elements.append(el)
+        elif el["type"] == "way" and "building" in tags:
+            building_ways.append(el)
+
+    return address_elements, building_ways
+
+
 def fetch_osm(plz, country):
     """Holt Adress-Elemente UND Gebäudepolygone aus Overpass."""
+    country = _clean_country(country)
+    plz = _clean_postcode(plz)
+    area_selector = _overpass_selector("postal_code", plz)
+    addr_selector = _overpass_selector("addr:postcode", plz)
+
     query = f"""[out:json][timeout:90];
 area["ISO3166-1"="{country}"]->.country;
-area["postal_code"="{plz}"](area.country)->.searchArea;
+area{area_selector}(area.country)->.searchArea;
 (
   node["addr:street"]["addr:housenumber"](area.searchArea);
   way["addr:street"]["addr:housenumber"](area.searchArea);
@@ -33,37 +125,24 @@ area["postal_code"="{plz}"](area.country)->.searchArea;
 out geom meta;"""
 
     print(f"Overpass-Abfrage für PLZ {plz} ({country}) …")
-    if shared.VERBOSE:
-        print(f"  [VERBOSE] Overpass-URL: {shared.OVERPASS_URL}")
-        print(f"  [VERBOSE] Query:\n{query}")
-    try:
-        resp = requests.post(shared.OVERPASS_URL, data={"data": query}, timeout=120)
-        resp.raise_for_status()
-        if shared.VERBOSE:
-            print(f"  [VERBOSE] HTTP {resp.status_code}, {len(resp.content)} bytes")
-    except requests.RequestException as e:
-        print(f"✘ Overpass-Fehler: {e}")
-        sys.exit(1)
+    elements = _request_overpass(query, "postcode area")
+    address_elements, building_ways = _split_osm_elements(elements)
 
-    data = resp.json()
-    elements = data.get("elements", [])
+    if not address_elements:
+        fallback_query = f"""[out:json][timeout:90];
+area["ISO3166-1"="{country}"]->.country;
+(
+  node{addr_selector}["addr:street"]["addr:housenumber"](area.country);
+  way{addr_selector}["addr:street"]["addr:housenumber"](area.country);
+);
+out geom meta;"""
+        print("Keine Adressen im PLZ-Gebiet gefunden, fallback über addr:postcode …")
+        elements = _request_overpass(fallback_query, "addr:postcode fallback")
+        address_elements, building_ways = _split_osm_elements(elements)
+
     if not elements:
         print(f"Keine Adressen für PLZ {plz} gefunden – übersprungen.")
         return [], []
-
-    address_elements = []
-    building_ways = []
-    address_way_ids = set()
-
-    for el in elements:
-        tags = el.get("tags", {})
-        has_address = "addr:street" in tags and "addr:housenumber" in tags
-        if has_address:
-            address_elements.append(el)
-            if el["type"] == "way":
-                address_way_ids.add(el["id"])
-        elif el["type"] == "way" and "building" in tags:
-            building_ways.append(el)
 
     print(f"{len(address_elements)} Adressen + {len(building_ways)} Gebäudepolygone von Overpass erhalten.")
     if shared.VERBOSE:
@@ -173,6 +252,7 @@ def import_osm(engine, plz, country, address_elements, building_ways, config):
             street = tags.get("addr:street", "")[:255]
             housenumber = tags.get("addr:housenumber", "")[:50]
             city = tags.get("addr:city", "")[:100]
+            record_plz = tags.get("addr:postcode", plz)[:32] or plz
 
             wkt = geom_to_wkt(el)
             if wkt is None and el["type"] == "node" and el["id"] in pip_matches:
@@ -198,7 +278,7 @@ def import_osm(engine, plz, country, address_elements, building_ways, config):
 
             existing = conn.execute(
                 text("SELECT address_id, status FROM pv_dach WHERE country = :country AND plz = :plz AND street = :street AND housenumber = :hn"),
-                {"country": country, "plz": plz, "street": street, "hn": housenumber},
+                {"country": country, "plz": record_plz, "street": street, "hn": housenumber},
             ).fetchone()
 
             if existing:
@@ -220,7 +300,7 @@ def import_osm(engine, plz, country, address_elements, building_ways, config):
                     "new_aid": address_id, "street": street, "hn": housenumber,
                     "city": city, "lat": lat, "lon": lon, "geom": wkt,
                     "ts": now, "osm_el_ts": osm_el_ts, "new_status": new_status,
-                    "country": country, "plz": plz, "old_aid": existing_aid,
+                    "country": country, "plz": record_plz, "old_aid": existing_aid,
                 }
                 params_update.update(extra_values)
                 conn.execute(
@@ -248,7 +328,7 @@ def import_osm(engine, plz, country, address_elements, building_ways, config):
                         f"{extra_vals}, :lat, :lon, :geom, :ts, :osm_el_ts, :new_status)"
                     ),
                     {
-                        "country": country, "plz": plz, "aid": address_id,
+                        "country": country, "plz": record_plz, "aid": address_id,
                         "street": street, "hn": housenumber, "city": city,
                         **extra_values,
                         "lat": lat, "lon": lon, "geom": wkt,
