@@ -1,6 +1,7 @@
 FROM docker.io/qgis/qgis:latest
 
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONUNBUFFERED=1 \
+    PV_DACH_QGIS_OUTPUT_DIR=/data/qgis_output
 ARG WEBHOOK_VERSION=2.8.3
 WORKDIR /opt/safrano9999/PV_D-A-CH
 

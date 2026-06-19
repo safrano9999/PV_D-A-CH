@@ -1,6 +1,7 @@
 FROM docker.io/qgis/qgis:latest
 
-ENV DEBIAN_FRONTEND=noninteractive
+ENV DEBIAN_FRONTEND=noninteractive \
+    PV_DACH_QGIS_OUTPUT_DIR=/data/qgis_output
 ARG WEBHOOK_VERSION=2.8.3
 
 RUN set -eux; \

@@ -9,7 +9,11 @@ import sys
 
 
 REQUEST_ENV = "PV_DACH_QGIS_REQUEST_FILE"
-OUTPUT_DIR = Path("/data/qgis_output")
+
+
+def _output_dir():
+    configured = os.environ.get("PV_DACH_QGIS_OUTPUT_DIR", "").strip()
+    return Path(configured) if configured else Path.cwd() / "qgis_output"
 
 
 def _number(payload, key, minimum, maximum):
@@ -178,8 +182,9 @@ def _render(payload):
         painter.drawImage(size, 0, clean_image)
         painter.end()
 
-        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        combined.save(str(OUTPUT_DIR / output_name))
+        output_dir = _output_dir()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        combined.save(str(output_dir / output_name))
         encoded = QByteArray()
         buffer = QBuffer(encoded)
         write_only = getattr(QIODevice, "WriteOnly", QIODevice.OpenModeFlag.WriteOnly)
@@ -188,7 +193,7 @@ def _render(payload):
         return {
             "ok": True,
             "image_base64": base64.b64encode(bytes(encoded)).decode("ascii"),
-            "path": str(OUTPUT_DIR / output_name),
+            "path": str(output_dir / output_name),
         }
     finally:
         QgsProject.instance().clear()
