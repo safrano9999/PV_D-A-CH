@@ -2,6 +2,7 @@
 
 import base64
 import io
+import json
 import math
 import os
 import shutil
@@ -287,6 +288,11 @@ def validate_imagery_config(imagery_cfg):
 
 def detect_source():
     """Auto-Detection: qgis verfügbar und funktionsfähig? Sonst direct."""
+    if os.environ.get("PV_DACH_QGIS_URL", "").strip():
+        if shared.VERBOSE:
+            print("  [VERBOSE] Auto-Detection: PV_DACH_QGIS_URL gesetzt -> qgis")
+        return "qgis"
+
     if shutil.which("qgis_process"):
         if shared.VERBOSE:
             print("  [VERBOSE] Auto-Detection: qgis_process gefunden → qgis")
@@ -586,6 +592,24 @@ def fetch_image_qgis(lat, lon, source_cfg, imagery_cfg, output_path, geometry_wk
     geom_wkt = geometry_wkt or ""
     hn = housenumber or ""
 
+    webhook_url = os.environ.get("PV_DACH_QGIS_URL", "").strip()
+    if webhook_url:
+        return _fetch_image_qgis_webhook(
+            webhook_url,
+            {
+                "lat": lat,
+                "lon": lon,
+                "radius": radius,
+                "size": size,
+                "source_url": url,
+                "layer_name": layer_name,
+                "source_type": src_type,
+                "geometry_wkt": geom_wkt,
+                "housenumber": hn,
+                "output_name": output_path,
+            },
+        )
+
     script = f"""
 import os, sys, pathlib
 
@@ -732,6 +756,44 @@ app.exitQgis()
 
     local_path = Path("qgis_output") / output_path
     return Image.open(local_path)
+
+
+def _fetch_image_qgis_webhook(base_url, payload):
+    """Render through the optional QGIS container webhook."""
+    token = os.environ.get("PV_DACH_QGIS_WEBHOOK_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("PV_DACH_QGIS_WEBHOOK_TOKEN is required for remote QGIS.")
+
+    endpoint = base_url.rstrip("/")
+    if not endpoint.endswith("/hooks/pv-dach-render"):
+        endpoint = f"{endpoint}/hooks/pv-dach-render"
+    response = requests.post(
+        endpoint,
+        json=payload,
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=120,
+    )
+    if not response.ok:
+        raise RuntimeError(
+            f"QGIS webhook returned HTTP {response.status_code}: {response.text.strip()}"
+        )
+    try:
+        result = response.json()
+    except ValueError as exc:
+        result = None
+        for line in reversed(response.text.splitlines()):
+            try:
+                result = json.loads(line)
+                break
+            except ValueError:
+                continue
+        if result is None:
+            raise RuntimeError("QGIS webhook returned invalid JSON.") from exc
+    if not result.get("ok") or not result.get("image_base64"):
+        raise RuntimeError(result.get("error") or "QGIS webhook returned no image.")
+    image = Image.open(io.BytesIO(base64.b64decode(result["image_base64"])))
+    image.load()
+    return image
 
 
 def _run_qgis_script(script):

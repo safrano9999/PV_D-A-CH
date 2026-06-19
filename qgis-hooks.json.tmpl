@@ -1,0 +1,33 @@
+[
+  {
+    "id": "pv-dach-render",
+    "execute-command": "{{ getenv "PV_DACH_QGIS_RUNNER" | js }}",
+    "http-methods": ["POST"],
+    "incoming-payload-content-type": "application/json",
+    "include-command-output-in-response": true,
+    "include-command-output-in-response-on-error": true,
+    "response-headers": [
+      {
+        "name": "Content-Type",
+        "value": "application/json"
+      }
+    ],
+    "pass-file-to-command": [
+      {
+        "source": "entire-payload",
+        "envname": "PV_DACH_QGIS_REQUEST_FILE"
+      }
+    ],
+    "trigger-rule": {
+      "match": {
+        "type": "value",
+        "value": "{{ printf "Bearer %s" (getenv "PV_DACH_QGIS_WEBHOOK_TOKEN") | js }}",
+        "parameter": {
+          "source": "header",
+          "name": "Authorization"
+        }
+      }
+    },
+    "trigger-rule-mismatch-http-response-code": 403
+  }
+]

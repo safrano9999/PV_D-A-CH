@@ -79,7 +79,7 @@ jobs:
             create_payload="$(jq -nc \
               --arg namespace "$DOCKER_NAMESPACE" \
               --arg name "$DOCKER_REPOSITORY" \
-              --arg description "PV_D-A-CH standalone QGIS WebUI container" \
+              --arg description "PV_D-A-CH QGIS WebUI container" \
               '{namespace:$namespace,name:$name,description:$description,full_description:$description,is_private:true}')"
             curl -fsS \
               -X POST \

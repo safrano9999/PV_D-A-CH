@@ -1,14 +1,25 @@
 FROM docker.io/qgis/qgis:latest
 
 ENV PYTHONUNBUFFERED=1
+ARG WEBHOOK_VERSION=2.8.3
 WORKDIR /opt/safrano9999/PV_D-A-CH
 
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       ca-certificates \
+      curl \
       python3-pip \
       python3-venv; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) webhook_arch=amd64 ;; \
+      arm64) webhook_arch=arm64 ;; \
+      armhf) webhook_arch=arm ;; \
+      i386) webhook_arch=386 ;; \
+      *) echo "Unsupported webhook architecture" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/adnanh/webhook/releases/download/${WEBHOOK_VERSION}/webhook-linux-${webhook_arch}.tar.gz" \
+        | tar -xz --strip-components=1 -C /usr/local/bin "webhook-linux-${webhook_arch}/webhook"; \
     rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /tmp/pv-dach-requirements.txt
@@ -30,8 +41,17 @@ COPY static ./static
 COPY templates ./templates
 COPY calibration ./calibration
 COPY references ./references
+COPY container-entrypoint.sh /usr/local/bin/pv-dach-container-entrypoint
+COPY qgis-webhook-start.sh /usr/local/bin/pv-dach-qgis-webhook-start
+COPY qgis-webhook-runner.py /usr/local/libexec/pv-dach-qgis-webhook-runner
+COPY qgis-hooks.json.tmpl /etc/pv-dach/qgis-hooks.json.tmpl
 
-RUN mkdir -p /data/qgis_output
+RUN mkdir -p /data/qgis_output \
+ && chmod +x \
+      /usr/local/bin/pv-dach-container-entrypoint \
+      /usr/local/bin/pv-dach-qgis-webhook-start \
+      /usr/local/libexec/pv-dach-qgis-webhook-runner
 
-EXPOSE 11003
+EXPOSE 9000 11003
+ENTRYPOINT ["/usr/local/bin/pv-dach-container-entrypoint"]
 CMD ["bash", "-lc", "exec uvicorn webui:app --host 0.0.0.0 --port \"${PV_DACH_PORT:-11003}\""]

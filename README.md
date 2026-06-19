@@ -26,3 +26,41 @@ uvicorn webui:app --host "$HOST" --port "$PV_DACH_PORT"
 
 LLM calls use an OpenAI-compatible LiteLLM proxy. Configure `LITELLM_URL`,
 `LITELLM_PORT`, `LITELLM_API_KEY`, and `PV_DACH_LITELLM_MODEL`.
+
+## Optional QGIS Webhook
+
+The PV D-A-CH image includes the lightweight `adnanh/webhook` binary. The
+`fedora43-ai` image carries the binary too, but leaves the service disabled. In
+the PV D-A-CH image it starts only when the container receives:
+
+```ini
+PV_DACH_QGIS_WEBHOOK=true
+PV_DACH_QGIS_WEBHOOK_PORT=9000
+PV_DACH_QGIS_WEBHOOK_TOKEN=<secret>
+```
+
+The external host port is configured separately with
+`PV_DACH_QGIS_WEBHOOK_PUBLISH_PORT`. Containers on the same network use the
+internal port directly and do not need it published.
+
+PV D-A-CH instances without a local QGIS runtime use the service with:
+
+```ini
+PV_DACH_QGIS_URL=http://qgis:9000
+PV_DACH_QGIS_WEBHOOK_TOKEN=<same-secret>
+```
+
+When `PV_DACH_QGIS_URL` is empty, the existing local QGIS execution path is
+used unchanged. The webhook accepts structured render parameters and invokes a
+fixed PyQGIS runner; it does not accept shell commands from the request.
+
+On a baremetal QGIS installation, install or refresh the equivalent systemd
+user service with:
+
+```sh
+./set_qgis_webhook_daemon.sh
+```
+
+The launcher uses the same `python_header.py` configuration priority as the
+rest of PV D-A-CH. The service is installed but remains stopped while
+`PV_DACH_QGIS_WEBHOOK=false`.

@@ -30,3 +30,15 @@ PV_DACH_LITELLM_MODEL=deepseek-v4-flash
 
 # QGIS Tailscale hostname
 QGIS_TS_HOSTNAME=qgis
+
+# Start the adnanh/webhook render service inside the QGIS container
+PV_DACH_QGIS_WEBHOOK=false
+
+# Internal QGIS webhook port
+PV_DACH_QGIS_WEBHOOK_PORT=9000
+
+# QGIS webhook host port when explicitly published
+PV_DACH_QGIS_WEBHOOK_PUBLISH_PORT=11007
+
+# QGIS webhook base URL; empty keeps local QGIS execution
+PV_DACH_QGIS_URL=
