@@ -1,5 +1,4 @@
 # Injected process environment wins over config.conf and .env
-INJECT_OVERWRITE=true
 
 # Host bind address for direct run and published ports
 HOST=127.0.0.1
@@ -32,7 +31,7 @@ PV_DACH_LITELLM_MODEL=deepseek-v4-flash
 QGIS_TS_HOSTNAME=qgis
 
 # Start the adnanh/webhook render service inside the QGIS container
-PV_DACH_QGIS_WEBHOOK=false
+PV_DACH_QGIS_WEBHOOK=true
 
 # Internal QGIS webhook port
 PV_DACH_QGIS_WEBHOOK_PORT=9000
