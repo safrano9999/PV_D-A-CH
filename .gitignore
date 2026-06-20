@@ -2,7 +2,6 @@
 .env_qgis
 .env3
 config.conf
-config.sh
 docker-compose.yml
 *.container
 venv/
