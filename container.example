@@ -1,0 +1,5 @@
+# PV_D-A-CH web UI host port
+PV_DACH_PUBLISH_PORT=11003
+
+# QGIS webhook host port when explicitly published
+PV_DACH_QGIS_WEBHOOK_PUBLISH_PORT=11007
