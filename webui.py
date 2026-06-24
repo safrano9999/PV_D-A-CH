@@ -25,21 +25,18 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader
 from PIL import Image  # noqa: F401
-from sqlalchemy import MetaData, text
+from sqlalchemy import text
 
 import core
 import shared
 from db import (
     _quote_ident,
-    build_table,
     db_healthcheck,
-    ensure_runtime_columns,
-    ensure_osm_columns,
-    ensure_schema,
-    ensure_vision_columns,
     get_column_names,
+    table_name,
     write_vision_result,
 )
+from db_init import ensure_database
 
 # ─── App setup ────────────────────────────────────────────────────────
 
@@ -58,12 +55,8 @@ db_healthcheck(engine)
 
 config = shared.load_config()
 
-metadata = MetaData()
-build_table(metadata)
-ensure_schema(engine, metadata)
-ensure_runtime_columns(engine)
-ensure_osm_columns(engine, config)
-ensure_vision_columns(engine, config)
+ensure_database(engine, config)
+PV_TABLE = table_name()
 
 # Build model registry from the configured OpenAI-compatible proxy.
 MODEL_REGISTRY = shared.build_model_registry()
@@ -183,7 +176,7 @@ def page_vision():
         result = conn.execute(text(
             "SELECT id, plz, street, housenumber, city, "
             "CASE WHEN sat_image_blob IS NOT NULL AND OCTET_LENGTH(sat_image_blob) > 0 THEN TRUE ELSE FALSE END as has_blob "
-            "FROM pv_dach WHERE is_reference IS TRUE ORDER BY plz, street"
+            f"FROM {PV_TABLE} WHERE is_reference IS TRUE ORDER BY plz, street"
         ))
         for row in result.fetchall():
             references.append({
@@ -230,7 +223,7 @@ def api_addresses(request: Request):
     with engine.connect() as conn:
         result = conn.execute(
             text(
-                f"SELECT * FROM pv_dach WHERE {where} "
+                f"SELECT * FROM {PV_TABLE} WHERE {where} "
                 f"ORDER BY {plz_sort}, plz, street, {house_sort}, housenumber LIMIT 5000"
             ),
             bind,
@@ -243,7 +236,7 @@ def api_addresses(request: Request):
 @app.get("/api/address/{addr_id}")
 def api_address_detail(addr_id: int):
     with engine.connect() as conn:
-        result = conn.execute(text("SELECT * FROM pv_dach WHERE id = :id"), {"id": addr_id})
+        result = conn.execute(text(f"SELECT * FROM {PV_TABLE} WHERE id = :id"), {"id": addr_id})
         keys = list(result.keys())
         row = result.fetchone()
     if not row:
@@ -257,7 +250,7 @@ def api_address_detail(addr_id: int):
 def api_image(addr_id: int):
     with engine.connect() as conn:
         row = conn.execute(
-            text("SELECT sat_image_blob FROM pv_dach WHERE id = :id"), {"id": addr_id}
+            text(f"SELECT sat_image_blob FROM {PV_TABLE} WHERE id = :id"), {"id": addr_id}
         ).fetchone()
     if not row or not row[0]:
         return Response("No image", status_code=404)
@@ -270,10 +263,10 @@ def api_image(addr_id: int):
 @app.get("/api/stats")
 def api_stats():
     with engine.connect() as conn:
-        total = conn.execute(text("SELECT COUNT(*) FROM pv_dach")).scalar()
-        nodes = conn.execute(text("SELECT COUNT(*) FROM pv_dach WHERE status=0")).scalar()
-        ways = conn.execute(text("SELECT COUNT(*) FROM pv_dach WHERE status=1")).scalar()
-        done = conn.execute(text("SELECT COUNT(*) FROM pv_dach WHERE status=2")).scalar()
+        total = conn.execute(text(f"SELECT COUNT(*) FROM {PV_TABLE}")).scalar()
+        nodes = conn.execute(text(f"SELECT COUNT(*) FROM {PV_TABLE} WHERE status=0")).scalar()
+        ways = conn.execute(text(f"SELECT COUNT(*) FROM {PV_TABLE} WHERE status=1")).scalar()
+        done = conn.execute(text(f"SELECT COUNT(*) FROM {PV_TABLE} WHERE status=2")).scalar()
     return {"total": total, "nodes": nodes, "ways": ways, "done": done}
 
 
@@ -308,7 +301,7 @@ def api_export(request: Request, ids: str = ""):
     exclude = set(config.get("export", {}).get("exclude_columns", ["id", "sat_image_blob"]))
 
     with engine.connect() as conn:
-        result = conn.execute(text(f"SELECT * FROM pv_dach WHERE {where}"), bind)
+        result = conn.execute(text(f"SELECT * FROM {PV_TABLE} WHERE {where}"), bind)
         keys = list(result.keys())
         rows = result.fetchall()
 
@@ -365,7 +358,7 @@ async def api_address_edit(addr_id: int, request: Request):
 
         set_clause = ", ".join(set_parts)
         with engine.begin() as conn:
-            conn.execute(text(f"UPDATE pv_dach SET {set_clause} WHERE id = :_id"), params)
+            conn.execute(text(f"UPDATE {PV_TABLE} SET {set_clause} WHERE id = :_id"), params)
 
         return True
 
@@ -400,12 +393,7 @@ async def api_osm_run(request: Request):
 
         try:
             from osm import osm_import
-            from sqlalchemy import MetaData as _Meta
-
-            meta = _Meta()
-            build_table(meta)
-            ensure_schema(engine, meta)
-            ensure_osm_columns(engine, config)
+            ensure_database(engine, config)
 
             if not plz_items:
                 yield "Fehler: keine PLZ angegeben\n"
@@ -695,5 +683,5 @@ if __name__ == "__main__":
     configured_port = config.get("webui", {}).get("port", 5000)
     env = shared.get_merged_env()
     port = int((env.get("PV_DACH_PORT") or configured_port))
-    host = env.get("HOST") or "127.0.0.1"
+    host = env.get("FASTAPI_HOST") or "127.0.0.1"
     uvicorn.run(app, host=host, port=port)

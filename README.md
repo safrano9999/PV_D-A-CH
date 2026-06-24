@@ -21,7 +21,7 @@ python3 -m pip install -r requirements.txt
 Run the WebUI:
 
 ```sh
-uvicorn webui:app --host "$HOST" --port "$PV_DACH_PORT"
+uvicorn webui:app --host "$FASTAPI_HOST" --port "$PV_DACH_PORT"
 ```
 
 LLM calls use an OpenAI-compatible LiteLLM proxy. Configure `LITELLM_URL`,

@@ -1,7 +1,7 @@
 # Injected process environment wins over config.conf and .env
 
-# Host bind address for direct run and published ports
-HOST=127.0.0.1
+# FastAPI bind address for direct run and published ports
+FASTAPI_HOST=127.0.0.1
 
 # PV_D-A-CH web UI internal port
 PV_DACH_PORT=11003
