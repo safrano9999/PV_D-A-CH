@@ -113,7 +113,7 @@ def run_vision_pipeline(engine, args, config):
     order_clause = f"ORDER BY street, {house_sort}, housenumber"
 
     query_sql = f"""SELECT address_id, plz, country, street, housenumber, city, lat, lon, geometry{extra_cols}
-            FROM pv_dach
+            FROM {shared.table_name()}
             WHERE {status_clause} AND {filter_clause}
             {order_clause}
             {limit_clause}"""
@@ -131,8 +131,8 @@ def run_vision_pipeline(engine, args, config):
         print("Keine Adressen gefunden.")
         if shared.VERBOSE:
             with engine.connect() as conn:
-                total = conn.execute(text("SELECT COUNT(*) FROM pv_dach")).scalar()
-                offen = conn.execute(text("SELECT COUNT(*) FROM pv_dach WHERE status IN (0, 1)")).scalar()
+                total = conn.execute(text(f"SELECT COUNT(*) FROM {shared.table_name()}")).scalar()
+                offen = conn.execute(text(f"SELECT COUNT(*) FROM {shared.table_name()} WHERE status IN (0, 1)")).scalar()
                 print(f"  [VERBOSE] DB enthält {total} Adressen gesamt, {offen} offen")
         return
 
@@ -302,7 +302,7 @@ def run_vision_pipeline(engine, args, config):
     # Verbleibende zählen
     with engine.connect() as conn:
         remaining = conn.execute(text(f"""
-            SELECT COUNT(*) FROM pv_dach
+            SELECT COUNT(*) FROM {shared.table_name()}
             WHERE status IN (0, 1) AND {filter_clause}
         """), filter_params).scalar()
 

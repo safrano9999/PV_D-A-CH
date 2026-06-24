@@ -22,6 +22,9 @@ from sqlalchemy import (
 import shared
 from cli import build_filter_clause
 
+PV_DACH_TABLE = shared.table_name()
+UNIQUE_ADDRESS_INDEX = f"uq_{PV_DACH_TABLE}_address_country"
+
 
 def _dialect_name(bind):
     return bind.dialect.name
@@ -39,23 +42,23 @@ def _qualified_table(bind, table_name):
     return _quote_ident(bind, table_name)
 
 
-def get_table_columns(bind, table_name="pv_dach"):
+def get_table_columns(bind, table_name=PV_DACH_TABLE):
     return inspect(bind).get_columns(table_name)
 
 
-def get_column_names(bind, table_name="pv_dach"):
+def get_column_names(bind, table_name=PV_DACH_TABLE):
     return {col["name"] for col in get_table_columns(bind, table_name)}
 
 
-def get_column_types(bind, table_name="pv_dach"):
+def get_column_types(bind, table_name=PV_DACH_TABLE):
     return {col["name"]: str(col["type"]).lower() for col in get_table_columns(bind, table_name)}
 
 
-def _get_index_names(bind, table_name="pv_dach"):
+def _get_index_names(bind, table_name=PV_DACH_TABLE):
     return {idx["name"] for idx in inspect(bind).get_indexes(table_name)}
 
 
-def _get_unique_constraint_names(bind, table_name="pv_dach"):
+def _get_unique_constraint_names(bind, table_name=PV_DACH_TABLE):
     return {
         item["name"]
         for item in inspect(bind).get_unique_constraints(table_name)
@@ -63,13 +66,13 @@ def _get_unique_constraint_names(bind, table_name="pv_dach"):
     }
 
 
-def add_column(bind, column_name, column_sql, table_name="pv_dach"):
+def add_column(bind, column_name, column_sql, table_name=PV_DACH_TABLE):
     table_sql = _qualified_table(bind, table_name)
     col_sql = _quote_ident(bind, column_name)
     bind.execute(text(f"ALTER TABLE {table_sql} ADD COLUMN {col_sql} {column_sql}"))
 
 
-def drop_index(bind, index_name, table_name="pv_dach"):
+def drop_index(bind, index_name, table_name=PV_DACH_TABLE):
     if _is_postgresql(bind):
         bind.execute(text(f"DROP INDEX IF EXISTS {_quote_ident(bind, index_name)}"))
     else:
@@ -80,7 +83,7 @@ def drop_index(bind, index_name, table_name="pv_dach"):
         )
 
 
-def drop_constraint(bind, constraint_name, table_name="pv_dach"):
+def drop_constraint(bind, constraint_name, table_name=PV_DACH_TABLE):
     if _is_postgresql(bind):
         bind.execute(
             text(
@@ -92,7 +95,7 @@ def drop_constraint(bind, constraint_name, table_name="pv_dach"):
 
 def build_table(metadata):
     return Table(
-        "pv_dach",
+        PV_DACH_TABLE,
         metadata,
         Column("id", Integer, primary_key=True, autoincrement=True),
         Column("country", String(2), nullable=True),
@@ -113,7 +116,7 @@ def build_table(metadata):
             LargeBinary().with_variant(LargeBinary(length=2**24 - 1), "mysql"),
             nullable=True,
         ),
-        UniqueConstraint("country", "plz", "address_id", name="uq_address_country"),
+        UniqueConstraint("country", "plz", "address_id", name=UNIQUE_ADDRESS_INDEX),
     )
 
 
@@ -151,13 +154,13 @@ def ensure_schema(engine, metadata):
             add_column(conn, "status_new", "INTEGER DEFAULT 0")
             conn.execute(
                 text(
-                    "UPDATE pv_dach SET status_new = CASE WHEN status = 'fertig' THEN 2 ELSE 1 END"
+                    f"UPDATE {PV_DACH_TABLE} SET status_new = CASE WHEN status = 'fertig' THEN 2 ELSE 1 END"
                 )
             )
-            conn.execute(text(f"ALTER TABLE {_qualified_table(conn, 'pv_dach')} DROP COLUMN status"))
+            conn.execute(text(f"ALTER TABLE {_qualified_table(conn, PV_DACH_TABLE)} DROP COLUMN status"))
             add_column(conn, "status", "INTEGER DEFAULT 0")
-            conn.execute(text("UPDATE pv_dach SET status = status_new"))
-            conn.execute(text(f"ALTER TABLE {_qualified_table(conn, 'pv_dach')} DROP COLUMN status_new"))
+            conn.execute(text(f"UPDATE {PV_DACH_TABLE} SET status = status_new"))
+            conn.execute(text(f"ALTER TABLE {_qualified_table(conn, PV_DACH_TABLE)} DROP COLUMN status_new"))
             print("Migration: status auf INT umgestellt (offen→1, fertig→2)")
 
         unique_constraints = _get_unique_constraint_names(conn)
@@ -171,7 +174,7 @@ def ensure_schema(engine, metadata):
         if "uq_address_country" not in unique_constraints and "uq_address_country" not in indexes:
             conn.execute(
                 text(
-                    "CREATE UNIQUE INDEX uq_address_country ON pv_dach (country, plz, address_id)"
+                    f"CREATE UNIQUE INDEX {UNIQUE_ADDRESS_INDEX} ON {PV_DACH_TABLE} (country, plz, address_id)"
                 )
             )
             print("Migration: Neuer Index 'uq_address_country' erstellt")
@@ -231,14 +234,14 @@ def ensure_vision_columns(engine, config):
                 if _is_postgresql(conn):
                     conn.execute(
                         text(
-                            f"ALTER TABLE {_qualified_table(conn, 'pv_dach')} "
+                            f"ALTER TABLE {_qualified_table(conn, PV_DACH_TABLE)} "
                             f"ALTER COLUMN {quoted} TYPE TEXT"
                         )
                     )
                 else:
                     conn.execute(
                         text(
-                            f"ALTER TABLE {_qualified_table(conn, 'pv_dach')} "
+                            f"ALTER TABLE {_qualified_table(conn, PV_DACH_TABLE)} "
                             f"MODIFY COLUMN {quoted} TEXT"
                         )
                     )
@@ -323,7 +326,7 @@ def write_vision_result(engine, address_id, plz, country, result, config, store_
     with engine.begin() as conn:
         conn.execute(
             text(
-                f"UPDATE pv_dach SET {set_clause} "
+                f"UPDATE {PV_DACH_TABLE} SET {set_clause} "
                 f"WHERE address_id = :aid AND plz = :plz AND country = :country"
             ),
             params,
@@ -338,10 +341,10 @@ def show_stats(engine, args=None):
         where, params = build_filter_clause(args)
 
     with engine.connect() as conn:
-        total = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where}"), params).scalar()
-        nodes = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where} AND status=0"), params).scalar()
-        ways = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where} AND status=1"), params).scalar()
-        done = conn.execute(text(f"SELECT COUNT(*) FROM pv_dach WHERE {where} AND status=2"), params).scalar()
+        total = conn.execute(text(f"SELECT COUNT(*) FROM {PV_DACH_TABLE} WHERE {where}"), params).scalar()
+        nodes = conn.execute(text(f"SELECT COUNT(*) FROM {PV_DACH_TABLE} WHERE {where} AND status=0"), params).scalar()
+        ways = conn.execute(text(f"SELECT COUNT(*) FROM {PV_DACH_TABLE} WHERE {where} AND status=1"), params).scalar()
+        done = conn.execute(text(f"SELECT COUNT(*) FROM {PV_DACH_TABLE} WHERE {where} AND status=2"), params).scalar()
     offen = nodes + ways
     print(f"Gesamt-Adressen: {total}")
     print(f"Offen:           {offen} ({nodes} Nodes, {ways} Ways)")
@@ -362,7 +365,7 @@ def export_csv(engine, args=None, plz=None, country=None):
             params["plz"] = plz
 
     with engine.connect() as conn:
-        result = conn.execute(text(f"SELECT * FROM pv_dach WHERE {where}"), params)
+        result = conn.execute(text(f"SELECT * FROM {PV_DACH_TABLE} WHERE {where}"), params)
         rows = result.fetchall()
         columns = list(result.keys())
 

@@ -3,6 +3,7 @@
 from python_header import get  # noqa: F401 — loads .env
 
 import os
+import re
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -23,6 +24,7 @@ CONFIG_FILE = "PV_D-A-CH.toml"
 MAP_SOURCES_FILE = "map_sources.toml"
 OPENAI_COMPATIBLE_BASE_KEYS = ("OPENAI_API_BASE", "OPENAI_BASE_URL", "OPENAI_URL")
 DEFAULT_MODEL_ENV_KEYS = ("PV_DACH_LITELLM_MODEL",)
+VALID_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 # ─── Mutable Globals (set from main, read everywhere via shared.VERBOSE) ──
 
@@ -50,6 +52,23 @@ def _env_value(env, *keys):
         if value:
             return value
     return ""
+
+
+def db_table_prefix(env=None):
+    env = env or get_merged_env()
+    prefix = env.get("PV_DACH_DB_TABLE_PREFIX", "pv_dach").strip()
+    if prefix and not VALID_IDENTIFIER.fullmatch(prefix):
+        raise ValueError("PV_DACH_DB_TABLE_PREFIX must be empty or a valid SQL identifier")
+    return prefix
+
+
+def table_name(base="pv_dach", env=None):
+    prefix = db_table_prefix(env)
+    if not prefix:
+        return base
+    if base == prefix or base.startswith(f"{prefix}_"):
+        return base
+    return f"{prefix}_{base}"
 
 
 def get_openai_compatible_api_base(env=None):
@@ -125,20 +144,14 @@ def get_default_model_override(env=None):
 def load_env():
     import sys
     env = get_merged_env()
-    db_url = _env_value(env, "PV_DACH_DATABASE_URL", "DATABASE_URL")
-    backend = normalize_db_backend(_env_value(env, "PV_DACH_DB_BACKEND", "DB_BACKEND", "DB_DIALECT"))
-    if db_url:
-        return {
-            "backend": backend or backend_from_url(db_url),
-            "url": db_url,
-        }
+    backend = normalize_db_backend(_env_value(env, "PV_DACH_DB_BACKEND"))
 
     db_values = {
-        "host": _env_value(env, "PV_DACH_DB_HOST", "DB_HOST"),
-        "port": _env_value(env, "PV_DACH_DB_PORT", "DB_PORT"),
-        "user": _env_value(env, "PV_DACH_DB_USER", "DB_USER"),
-        "password": _env_value(env, "PV_DACH_DB_PASSWORD", "DB_PASSWORD"),
-        "database": _env_value(env, "PV_DACH_DB_NAME", "DB_NAME"),
+        "host": _env_value(env, "PV_DACH_DB_HOST"),
+        "port": _env_value(env, "PV_DACH_DB_PORT"),
+        "user": _env_value(env, "PV_DACH_DB_USER"),
+        "password": _env_value(env, "PV_DACH_DB_PW"),
+        "database": _env_value(env, "PV_DACH_DB_NAME"),
     }
     missing = [f"PV_DACH_DB_{name.upper()}" for name, value in db_values.items() if not value]
     if missing:
@@ -162,9 +175,7 @@ def load_env():
 
 
 def get_engine(db_cfg):
-    if db_cfg.get("url"):
-        url = db_cfg["url"]
-    elif db_cfg.get("backend") == "postgresql":
+    if db_cfg.get("backend") == "postgresql":
         user = quote_plus(db_cfg["user"])
         password = quote_plus(db_cfg["password"])
         url = f"postgresql+psycopg://{user}:{password}@{db_cfg['host']}:{db_cfg['port']}/{db_cfg['database']}"
@@ -187,15 +198,6 @@ def normalize_db_backend(value):
     return aliases.get(raw, raw)
 
 
-def backend_from_url(url):
-    lower = (url or "").strip().lower()
-    if lower.startswith(("postgresql://", "postgres://", "postgresql+", "postgres+")):
-        return "postgresql"
-    if lower.startswith(("mysql://", "mysql+", "mariadb://", "mariadb+")):
-        return "mysql"
-    return "mysql"
-
-
 def default_db_port(backend):
     return 5432 if normalize_db_backend(backend) == "postgresql" else 3306
 
@@ -203,7 +205,7 @@ def default_db_port(backend):
 def db_backend_name():
     """Return the normalized backend name from merged env."""
     env = get_merged_env()
-    return normalize_db_backend(_env_value(env, "PV_DACH_DB_BACKEND", "DB_BACKEND", "DB_DIALECT")) or "mysql"
+    return normalize_db_backend(_env_value(env, "PV_DACH_DB_BACKEND")) or "mysql"
 
 
 def numeric_prefix_sort_expr(column_name):

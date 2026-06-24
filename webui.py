@@ -25,18 +25,21 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader
 from PIL import Image  # noqa: F401
-from sqlalchemy import text
+from sqlalchemy import MetaData, text
 
 import core
 import shared
 from db import (
     _quote_ident,
+    build_table,
     db_healthcheck,
+    ensure_osm_columns,
+    ensure_runtime_columns,
+    ensure_schema,
+    ensure_vision_columns,
     get_column_names,
-    table_name,
     write_vision_result,
 )
-from db_init import ensure_database
 
 # ─── App setup ────────────────────────────────────────────────────────
 
@@ -55,8 +58,13 @@ db_healthcheck(engine)
 
 config = shared.load_config()
 
-ensure_database(engine, config)
-PV_TABLE = table_name()
+metadata = MetaData()
+build_table(metadata)
+ensure_schema(engine, metadata)
+ensure_osm_columns(engine, config)
+ensure_runtime_columns(engine)
+ensure_vision_columns(engine, config)
+PV_TABLE = shared.table_name()
 
 # Build model registry from the configured OpenAI-compatible proxy.
 MODEL_REGISTRY = shared.build_model_registry()

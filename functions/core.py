@@ -11,6 +11,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+import shared
+
 VISION_QUESTIONS_FILE = Path(__file__).resolve().parent.parent / "vision_questions.toml"
 
 try:
@@ -94,7 +96,7 @@ def has_data(engine) -> bool:
     """Check if any data exists in pv_dach."""
     from sqlalchemy import text
     with engine.connect() as conn:
-        count = conn.execute(text("SELECT COUNT(*) FROM pv_dach")).scalar()
+        count = conn.execute(text(f"SELECT COUNT(*) FROM {shared.table_name()}")).scalar()
     return count > 0
 
 
@@ -206,13 +208,13 @@ def handle_review_response(jobs, job_id, resp, result, addr, run_config, engine)
             flags["country"] = country
             with engine.begin() as conn:
                 conn.execute(text(
-                    f"UPDATE pv_dach SET {set_parts} WHERE address_id = :aid AND plz = :plz AND country = :country"
+                    f"UPDATE {shared.table_name()} SET {set_parts} WHERE address_id = :aid AND plz = :plz AND country = :country"
                 ), flags)
 
         if resp.get("is_reference"):
             with engine.connect() as conn:
                 ref_result = conn.execute(
-                    text("SELECT * FROM pv_dach WHERE is_reference IS TRUE AND status = 2")
+                    text(f"SELECT * FROM {shared.table_name()} WHERE is_reference IS TRUE AND status = 2")
                 )
                 log(jobs, job_id, f"  Refs aktualisiert: {len(ref_result.fetchall())}")
 
@@ -271,9 +273,9 @@ def run_pipeline(jobs, job_id, ids, options, engine, config_loader):
 
             with engine.connect() as conn:
                 row = conn.execute(
-                    text("SELECT * FROM pv_dach WHERE id = :id"), {"id": addr_id}
+                    text(f"SELECT * FROM {shared.table_name()} WHERE id = :id"), {"id": addr_id}
                 ).fetchone()
-                keys = list(conn.execute(text("SELECT * FROM pv_dach LIMIT 0")).keys())
+                keys = list(conn.execute(text(f"SELECT * FROM {shared.table_name()} LIMIT 0")).keys())
 
             if not row:
                 log(jobs, job_id, f"  ID {addr_id} nicht gefunden")
@@ -368,7 +370,7 @@ def run_pipeline(jobs, job_id, ids, options, engine, config_loader):
                         blob_img.save(buf, format="JPEG")
                         with engine.begin() as conn:
                             conn.execute(text(
-                                "UPDATE pv_dach SET sat_image_blob = :blob, imagery_timestamp = CURRENT_TIMESTAMP "
+                                f"UPDATE {shared.table_name()} SET sat_image_blob = :blob, imagery_timestamp = CURRENT_TIMESTAMP "
                                 "WHERE id = :id"
                             ), {"blob": buf.getvalue(), "id": addr_id})
                         log(jobs, job_id, "  Blob gespeichert")

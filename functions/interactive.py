@@ -55,7 +55,7 @@ def _plz_to_center(engine, plz, country):
     from sqlalchemy import text
     with engine.connect() as conn:
         row = conn.execute(text(
-            "SELECT AVG(lat), AVG(lon) FROM pv_dach WHERE plz = :plz AND country = :country"
+            f"SELECT AVG(lat), AVG(lon) FROM {shared.table_name()} WHERE plz = :plz AND country = :country"
         ), {"plz": plz, "country": country}).fetchone()
     if row and row[0] is not None:
         return float(row[0]), float(row[1])

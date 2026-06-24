@@ -4,21 +4,6 @@ FASTAPI_HOST=127.0.0.1
 # PV_D-A-CH web UI internal port
 PV_DACH_PORT=11003
 
-# PV_D-A-CH database backend
-PV_DACH_DB_BACKEND=mysql
-
-# PV_D-A-CH database host
-PV_DACH_DB_HOST=127.0.0.1
-
-# PV_D-A-CH database port
-PV_DACH_DB_PORT=3306
-
-# PV_D-A-CH database name
-PV_DACH_DB_NAME=pv_dach
-
-# PV_D-A-CH database user
-PV_DACH_DB_USER=pv_dach
-
 # PV_D-A-CH default LiteLLM proxy vision model
 PV_DACH_LITELLM_MODEL=deepseek-v4-flash
 

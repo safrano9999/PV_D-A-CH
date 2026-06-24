@@ -277,7 +277,7 @@ def import_osm(engine, plz, country, address_elements, building_ways, config):
                 print(f"  [VERBOSE] {address_id} (s={new_status}): {street} {housenumber}, {city} | {geom_info} | {extra_info}")
 
             existing = conn.execute(
-                text("SELECT address_id, status FROM pv_dach WHERE country = :country AND plz = :plz AND street = :street AND housenumber = :hn"),
+                text(f"SELECT address_id, status FROM {shared.table_name()} WHERE country = :country AND plz = :plz AND street = :street AND housenumber = :hn"),
                 {"country": country, "plz": record_plz, "street": street, "hn": housenumber},
             ).fetchone()
 
@@ -305,7 +305,7 @@ def import_osm(engine, plz, country, address_elements, building_ways, config):
                 params_update.update(extra_values)
                 conn.execute(
                     text(
-                        f"UPDATE pv_dach SET address_id=:new_aid, street=:street, housenumber=:hn, city=:city"
+                        f"UPDATE {shared.table_name()} SET address_id=:new_aid, street=:street, housenumber=:hn, city=:city"
                         f"{extra_set}, lat=:lat, lon=:lon, geometry=:geom, osm_timestamp=:ts,"
                         f" osm_element_timestamp=:osm_el_ts, status=:new_status"
                         f" WHERE country=:country AND plz=:plz AND address_id=:old_aid"
@@ -322,7 +322,7 @@ def import_osm(engine, plz, country, address_elements, building_ways, config):
 
                 conn.execute(
                     text(
-                        f"INSERT INTO pv_dach (country, plz, address_id, street, housenumber, city"
+                        f"INSERT INTO {shared.table_name()} (country, plz, address_id, street, housenumber, city"
                         f"{extra_cols}, lat, lon, geometry, osm_timestamp, osm_element_timestamp, status) "
                         f"VALUES (:country, :plz, :aid, :street, :hn, :city"
                         f"{extra_vals}, :lat, :lon, :geom, :ts, :osm_el_ts, :new_status)"
