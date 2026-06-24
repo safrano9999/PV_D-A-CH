@@ -1,13 +1,8 @@
-# Injected process environment wins over config.conf and .env
-
 # FastAPI bind address for direct run and published ports
 FASTAPI_HOST=127.0.0.1
 
 # PV_D-A-CH web UI internal port
 PV_DACH_PORT=11003
-
-# PV_D-A-CH web UI host port
-PV_DACH_PUBLISH_PORT=11003
 
 # PV_D-A-CH database backend
 PV_DACH_DB_BACKEND=mysql
@@ -35,9 +30,6 @@ PV_DACH_QGIS_WEBHOOK=true
 
 # Internal QGIS webhook port
 PV_DACH_QGIS_WEBHOOK_PORT=9000
-
-# QGIS webhook host port when explicitly published
-PV_DACH_QGIS_WEBHOOK_PUBLISH_PORT=11007
 
 # QGIS webhook base URL; empty keeps local QGIS execution
 PV_DACH_QGIS_URL=
