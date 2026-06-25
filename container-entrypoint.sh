@@ -2,6 +2,7 @@
 set -euo pipefail
 
 background_pids=()
+tailscale_socket="${TS_SOCKET:-/tmp/tailscaled.sock}"
 
 cleanup() {
     if [ "${#background_pids[@]}" -gt 0 ]; then
@@ -16,30 +17,28 @@ start_tailscale() {
         return 0
     fi
 
-    local ts_socket="${TS_SOCKET:-/tmp/tailscaled.sock}"
     local ts_statedir="${TS_STATE_DIR:-/var/lib/tailscale}"
-    local ts_tun="${TS_TUN:-tailscale0}"
 
     mkdir -p "$ts_statedir"
-    tailscaled --state=mem: --statedir="$ts_statedir" --socket="$ts_socket" --tun="$ts_tun" &
+    tailscaled --state=mem: --statedir="$ts_statedir" --socket="$tailscale_socket" --tun=userspace-networking &
     local tsd_pid="$!"
     background_pids+=("$tsd_pid")
 
     for _ in $(seq 1 30); do
-        [ -S "$ts_socket" ] && break
+        [ -S "$tailscale_socket" ] && break
         sleep 1
     done
-    if [ ! -S "$ts_socket" ]; then
+    if [ ! -S "$tailscale_socket" ]; then
         echo "PV D-A-CH Tailscale socket did not become ready." >&2
         return 1
     fi
 
-    local up_args=(up --authkey="$TS_AUTHKEY" --accept-routes --accept-dns)
+    local up_args=(up --authkey="$TS_AUTHKEY")
     if [ -n "${TS_HOSTNAME:-}" ]; then
         up_args+=(--hostname="$TS_HOSTNAME")
     fi
 
-    if tailscale --socket="$ts_socket" "${up_args[@]}"; then
+    if tailscale --socket="$tailscale_socket" "${up_args[@]}"; then
         echo "PV D-A-CH Tailscale started."
     else
         echo "PV D-A-CH Tailscale up failed." >&2
@@ -66,6 +65,10 @@ case "${PV_DACH_QGIS_WEBHOOK_SERVER_ON:-false,,}" in
             exit 1
         fi
         echo "PV D-A-CH QGIS webhook listening on 0.0.0.0:${PV_DACH_QGIS_WEBHOOK_SERVER_PORT:-9000}."
+        if [ -n "${TS_AUTHKEY:-}" ]; then
+            tailscale --socket="$tailscale_socket" serve --bg --http="${PV_DACH_QGIS_WEBHOOK_SERVER_PORT:-9000}" \
+                "http://127.0.0.1:${PV_DACH_QGIS_WEBHOOK_SERVER_PORT:-9000}"
+        fi
         ;;
 esac
 
