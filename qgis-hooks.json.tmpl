@@ -21,7 +21,7 @@
     "trigger-rule": {
       "match": {
         "type": "value",
-        "value": "{{ printf "Bearer %s" (getenv "PV_DACH_QGIS_WEBHOOK_TOKEN") | js }}",
+        "value": "{{ printf "Bearer %s" (getenv "PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN") | js }}",
         "parameter": {
           "source": "header",
           "name": "Authorization"

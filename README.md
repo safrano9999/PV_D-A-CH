@@ -34,23 +34,23 @@ The PV D-A-CH image includes the lightweight `adnanh/webhook` binary. The
 the PV D-A-CH image it starts only when the container receives:
 
 ```ini
-PV_DACH_QGIS_WEBHOOK=true
-PV_DACH_QGIS_WEBHOOK_PORT=9000
-PV_DACH_QGIS_WEBHOOK_TOKEN=<secret>
+PV_DACH_QGIS_WEBHOOK_SERVER=true
+PV_DACH_QGIS_WEBHOOK_SERVER_PORT=9000
+PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN=<secret>
 ```
 
 The external host port is configured separately with
-`PV_DACH_QGIS_WEBHOOK_PUBLISH_PORT`. Containers on the same network use the
+`PV_DACH_QGIS_WEBHOOK_SERVER_PUBLISH_PORT`. Containers on the same network use the
 internal port directly and do not need it published.
 
 PV D-A-CH instances without a local QGIS runtime use the service with:
 
 ```ini
-PV_DACH_QGIS_URL=http://qgis:9000
-PV_DACH_QGIS_WEBHOOK_TOKEN=<same-secret>
+PV_DACH_QGIS_WEBHOOK_CLIENT_URL=http://qgis:9000
+PV_DACH_QGIS_WEBHOOK_CLIENT_TOKEN=<same-secret>
 ```
 
-When `PV_DACH_QGIS_URL` is empty, the existing local QGIS execution path is
+When `PV_DACH_QGIS_WEBHOOK_CLIENT_URL` is empty, the existing local QGIS execution path is
 used unchanged. The webhook accepts structured render parameters and invokes a
 fixed PyQGIS runner; it does not accept shell commands from the request.
 
@@ -63,4 +63,4 @@ user service with:
 
 The launcher uses the same `python_header.py` configuration priority as the
 rest of PV D-A-CH. The service is installed but remains stopped while
-`PV_DACH_QGIS_WEBHOOK=false`.
+`PV_DACH_QGIS_WEBHOOK_SERVER=false`.

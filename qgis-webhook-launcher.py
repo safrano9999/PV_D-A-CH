@@ -14,7 +14,7 @@ from python_header import get, get_bool, get_port  # noqa: E402
 
 
 def _webhook_binary():
-    configured = get("PV_DACH_QGIS_WEBHOOK_BINARY")
+    configured = get("PV_DACH_QGIS_WEBHOOK_SERVER_BINARY")
     candidates = [configured, shutil.which("webhook"), str(Path.home() / ".local/bin/webhook")]
     for candidate in candidates:
         if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
@@ -23,17 +23,17 @@ def _webhook_binary():
 
 
 def main():
-    enabled = get_bool("PV_DACH_QGIS_WEBHOOK", False)
+    enabled = get_bool("PV_DACH_QGIS_WEBHOOK_SERVER", False)
     if "--check" in sys.argv:
         return 0 if enabled else 1
     if not enabled:
-        print("PV_DACH_QGIS_WEBHOOK is disabled.")
+        print("PV_DACH_QGIS_WEBHOOK_SERVER is disabled.")
         return 0
 
-    token = get("PV_DACH_QGIS_WEBHOOK_TOKEN")
+    token = get("PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN")
     if not token:
-        raise RuntimeError("PV_DACH_QGIS_WEBHOOK_TOKEN is required")
-    port = get_port("PV_DACH_QGIS_WEBHOOK_PORT", 9000)
+        raise RuntimeError("PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN is required")
+    port = get_port("PV_DACH_QGIS_WEBHOOK_SERVER_PORT", 9000)
     os.environ["PV_DACH_QGIS_RUNNER"] = str(ROOT / "qgis-webhook-runner.py")
     os.execv(
         _webhook_binary(),

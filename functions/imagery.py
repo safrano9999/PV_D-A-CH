@@ -288,9 +288,9 @@ def validate_imagery_config(imagery_cfg):
 
 def detect_source():
     """Auto-Detection: qgis verfügbar und funktionsfähig? Sonst direct."""
-    if os.environ.get("PV_DACH_QGIS_URL", "").strip():
+    if os.environ.get("PV_DACH_QGIS_WEBHOOK_CLIENT_URL", "").strip():
         if shared.VERBOSE:
-            print("  [VERBOSE] Auto-Detection: PV_DACH_QGIS_URL gesetzt -> qgis")
+            print("  [VERBOSE] Auto-Detection: PV_DACH_QGIS_WEBHOOK_CLIENT_URL gesetzt -> qgis")
         return "qgis"
 
     if shutil.which("qgis_process"):
@@ -325,7 +325,7 @@ def detect_source():
                 print(f"  [VERBOSE] Auto-Detection: {runtime} nicht gefunden")
             continue
 
-    qgis_host = os.environ.get("QGIS_TS_HOSTNAME", "qgis")
+    qgis_host = "qgis"
     qgis_user = os.environ.get("QGIS_TS_USER", "root")
     if shutil.which("tailscale"):
         try:
@@ -592,7 +592,7 @@ def fetch_image_qgis(lat, lon, source_cfg, imagery_cfg, output_path, geometry_wk
     geom_wkt = geometry_wkt or ""
     hn = housenumber or ""
 
-    webhook_url = os.environ.get("PV_DACH_QGIS_URL", "").strip()
+    webhook_url = os.environ.get("PV_DACH_QGIS_WEBHOOK_CLIENT_URL", "").strip()
     if webhook_url:
         return _fetch_image_qgis_webhook(
             webhook_url,
@@ -760,9 +760,9 @@ app.exitQgis()
 
 def _fetch_image_qgis_webhook(base_url, payload):
     """Render through the optional QGIS container webhook."""
-    token = os.environ.get("PV_DACH_QGIS_WEBHOOK_TOKEN", "").strip()
+    token = os.environ.get("PV_DACH_QGIS_WEBHOOK_CLIENT_TOKEN", "").strip()
     if not token:
-        raise RuntimeError("PV_DACH_QGIS_WEBHOOK_TOKEN is required for remote QGIS.")
+        raise RuntimeError("PV_DACH_QGIS_WEBHOOK_CLIENT_TOKEN is required for remote QGIS.")
 
     endpoint = base_url.rstrip("/")
     if not endpoint.endswith("/hooks/pv-dach-render"):
@@ -798,7 +798,7 @@ def _fetch_image_qgis_webhook(base_url, payload):
 
 def _run_qgis_script(script):
     """Run embedded PyQGIS script locally, via tailscale ssh, podman, or docker."""
-    qgis_host = os.environ.get("QGIS_TS_HOSTNAME", "qgis")
+    qgis_host = "qgis"
     qgis_user = os.environ.get("QGIS_TS_USER", "root")
     commands = [
         (["python3", "-c", script], None),

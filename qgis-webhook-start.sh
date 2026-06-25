@@ -8,20 +8,20 @@ is_true() {
     esac
 }
 
-if ! is_true "${PV_DACH_QGIS_WEBHOOK:-false}"; then
+if ! is_true "${PV_DACH_QGIS_WEBHOOK_SERVER:-false}"; then
     exit 0
 fi
 
-port="${PV_DACH_QGIS_WEBHOOK_PORT:-9000}"
-if [ -z "${PV_DACH_QGIS_WEBHOOK_TOKEN:-}" ]; then
-    echo "PV_DACH_QGIS_WEBHOOK_TOKEN is required when PV_DACH_QGIS_WEBHOOK=true." >&2
+port="${PV_DACH_QGIS_WEBHOOK_SERVER_PORT:-9000}"
+if [ -z "${PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN:-}" ]; then
+    echo "PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN is required when PV_DACH_QGIS_WEBHOOK_SERVER=true." >&2
     exit 1
 fi
 case "$port" in
-    ''|*[!0-9]*) echo "Invalid PV_DACH_QGIS_WEBHOOK_PORT: $port" >&2; exit 1 ;;
+    ''|*[!0-9]*) echo "Invalid PV_DACH_QGIS_WEBHOOK_SERVER_PORT: $port" >&2; exit 1 ;;
 esac
 if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
-    echo "Invalid PV_DACH_QGIS_WEBHOOK_PORT: $port" >&2
+    echo "Invalid PV_DACH_QGIS_WEBHOOK_SERVER_PORT: $port" >&2
     exit 1
 fi
 

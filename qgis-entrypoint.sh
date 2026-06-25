@@ -5,9 +5,9 @@ TS_AUTHKEY="${QGIS_TS_AUTHKEY:-${TS_AUTHKEY:-}}"
 TS_SOCKET="${QGIS_TS_SOCKET:-${TS_SOCKET:-/tmp/tailscaled.sock}}"
 TS_STATE="mem:"
 TS_STATEDIR="${QGIS_TS_STATEDIR:-${TS_STATEDIR:-/var/lib/tailscale}}"
-TS_HOSTNAME="${QGIS_TS_HOSTNAME:-${TS_HOSTNAME:-qgis}}"
+TS_HOSTNAME="${TS_HOSTNAME:-qgis}"
 TS_TUN="${QGIS_TS_TUN:-${TS_TUN:-tailscale0}}"
-WEBHOOK_ENABLED="${PV_DACH_QGIS_WEBHOOK:-false}"
+WEBHOOK_ENABLED="${PV_DACH_QGIS_WEBHOOK_SERVER:-false}"
 
 is_true() {
     case "${1,,}" in
@@ -61,12 +61,12 @@ if is_true "$WEBHOOK_ENABLED"; then
         wait "$webhook_pid"
     fi
     probe_status="$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
-        "http://127.0.0.1:${PV_DACH_QGIS_WEBHOOK_PORT:-9000}/hooks/pv-dach-render" || true)"
+        "http://127.0.0.1:${PV_DACH_QGIS_WEBHOOK_SERVER_PORT:-9000}/hooks/pv-dach-render" || true)"
     if [ "$probe_status" != "403" ]; then
         echo "PV D-A-CH QGIS webhook start probe failed: HTTP ${probe_status:-none}." >&2
         exit 1
     fi
-    echo "PV D-A-CH QGIS webhook listening on 0.0.0.0:${PV_DACH_QGIS_WEBHOOK_PORT:-9000}."
+    echo "PV D-A-CH QGIS webhook listening on 0.0.0.0:${PV_DACH_QGIS_WEBHOOK_SERVER_PORT:-9000}."
 fi
 
 if [ "$#" -gt 0 ]; then
