@@ -24,8 +24,8 @@ Run the WebUI:
 uvicorn webui:app --host "$FASTAPI_HOST" --port "$PV_DACH_PORT"
 ```
 
-LLM calls use an OpenAI-compatible LiteLLM proxy. Configure `LITELLM_URL`,
-`LITELLM_PORT`, `LITELLM_API_KEY`, and `PV_DACH_LITELLM_MODEL`.
+LLM calls use one or more OpenAI-compatible v1 endpoints. Configure `OPENAI_V1_URL`,
+`OPENAI_V1_PORT`, `OPENAI_V1_KEY`, and `PV_DACH_OPENAI_V1_MODEL`.
 
 ## Optional QGIS Webhook
 

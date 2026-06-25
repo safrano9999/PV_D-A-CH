@@ -13,7 +13,7 @@ def _normalize_openai_model(model):
 
 def _dump_openai_compatible_request(url, headers, payload):
     """Persist the exact outgoing HTTP request for debugging."""
-    debug_dir = Path("/tmp/pv_dach_litellm_debug")
+    debug_dir = Path("/tmp/pv_dach_openai_v1_debug")
     debug_dir.mkdir(parents=True, exist_ok=True)
 
     payload_json = json.dumps(payload, ensure_ascii=False)
@@ -36,7 +36,8 @@ def _safe_header_value(key, value):
 
 def _call_openai_compatible(model, messages, timeout):
     env = shared.get_merged_env()
-    api_base = shared.get_openai_compatible_api_base(env)
+    provider = shared.get_openai_compatible_provider(model, env)
+    api_base = provider.base_url if provider else ""
     if not api_base:
         raise RuntimeError("OpenAI-compatible API base is empty.")
 
@@ -49,12 +50,12 @@ def _call_openai_compatible(model, messages, timeout):
     url = f"{api_base}/chat/completions"
     headers = {
         "Content-Type": "application/json",
-        "Authorization": "Bearer ***" if shared.get_openai_compatible_api_key(env) else "",
+        "Authorization": "Bearer ***" if provider.api_key else "",
     }
     _dump_openai_compatible_request(url, headers, payload)
 
     try:
-        client = shared.get_openai_compatible_client(env, timeout=timeout)
+        client = shared.get_openai_compatible_client(env, timeout=timeout, model=model)
         response = client.chat.completions.create(**payload)
     except Exception as exc:
         raise RuntimeError(f"OpenAI-compatible API error from {api_base}/chat/completions: {exc}") from exc

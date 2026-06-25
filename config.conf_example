@@ -1,11 +1,13 @@
 # FastAPI bind address for direct run and published ports
+#required: FastAPI bind host
 FASTAPI_HOST=127.0.0.1
 
 # PV_D-A-CH web UI internal port
+#required: PV_D-A-CH internal web UI port
 PV_DACH_PORT=11003
 
-# PV_D-A-CH default LiteLLM proxy vision model
-PV_DACH_LITELLM_MODEL=deepseek-v4-flash
+# PV_D-A-CH default OpenAI-v1 vision model
+PV_DACH_OPENAI_V1_MODEL=deepseek-v4-flash
 
 # Start the adnanh/webhook render service inside the QGIS container
 PV_DACH_QGIS_WEBHOOK_SERVER_ON=true

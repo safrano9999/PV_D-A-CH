@@ -1,13 +1,19 @@
 """Shared config, constants, globals for PV D-A-CH."""
 
-from python_header import get  # noqa: F401 — loads .env
+from python_header import (  # noqa: F401 — loads .env
+    get,
+    openai_v1_client,
+    openai_v1_first_provider,
+    openai_v1_models,
+    openai_v1_provider_for_model,
+    openai_v1_providers,
+)
 
 import os
 import re
 from pathlib import Path
 from urllib.parse import quote_plus
 
-import requests
 from sqlalchemy import create_engine
 
 try:
@@ -22,8 +28,7 @@ ENV_FILE = ".env"
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 CONFIG_FILE = "PV_D-A-CH.toml"
 MAP_SOURCES_FILE = "map_sources.toml"
-OPENAI_COMPATIBLE_BASE_KEYS = ("OPENAI_API_BASE", "OPENAI_BASE_URL", "OPENAI_URL")
-DEFAULT_MODEL_ENV_KEYS = ("PV_DACH_LITELLM_MODEL",)
+DEFAULT_MODEL_ENV_KEYS = ("PV_DACH_OPENAI_V1_MODEL",)
 VALID_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 # ─── Mutable Globals (set from main, read everywhere via shared.VERBOSE) ──
@@ -74,26 +79,23 @@ def table_name(base="pv_dach", env=None):
 def get_openai_compatible_api_base(env=None):
     """Return the configured OpenAI-compatible base URL, if any."""
     env = env or get_merged_env()
-    for key in OPENAI_COMPATIBLE_BASE_KEYS:
-        value = _env_value(env, key)
-        if value:
-            return value.rstrip("/")
-
-    litellm_url = _env_value(env, "LITELLM_URL").rstrip("/")
-    litellm_port = _env_value(env, "LITELLM_PORT")
-    if litellm_url:
-        if litellm_port:
-            litellm_url = f"{litellm_url}:{litellm_port}"
-        if not litellm_url.endswith("/v1"):
-            litellm_url = f"{litellm_url}/v1"
-        return litellm_url.rstrip("/")
-    return ""
+    provider = openai_v1_first_provider(env)
+    return provider.base_url if provider else ""
 
 
 def get_openai_compatible_api_key(env=None):
     """Return the configured OpenAI-compatible bearer key, if any."""
     env = env or get_merged_env()
-    return _env_value(env, "LITELLM_API_KEY", "OPENAI_API_KEY", "OPENAI_KEY")
+    provider = openai_v1_first_provider(env)
+    return provider.api_key if provider else ""
+
+
+def get_openai_compatible_provider(model="", env=None):
+    """Return the provider matching a model, or the first configured provider."""
+    env = env or get_merged_env()
+    if model:
+        return openai_v1_provider_for_model(model, env)
+    return openai_v1_first_provider(env)
 
 
 def ensure_openai_compatible_api(env=None):
@@ -101,29 +103,20 @@ def ensure_openai_compatible_api(env=None):
     env = env or get_merged_env()
     api_base = get_openai_compatible_api_base(env)
     if not api_base:
-        raise RuntimeError("LITELLM_URL or OPENAI-compatible API base is not configured.")
+        raise RuntimeError("OPENAI_V1_URL or OPENAI-compatible API base is not configured.")
     return {
         "api_base": api_base,
         "has_api_key": bool(get_openai_compatible_api_key(env)),
     }
 
 
-def get_openai_compatible_client(env=None, timeout=None):
+def get_openai_compatible_client(env=None, timeout=None, model=""):
     """Return an OpenAI SDK client configured for the OpenAI-compatible proxy."""
     env = env or get_merged_env()
-    info = ensure_openai_compatible_api(env)
-    api_key = get_openai_compatible_api_key(env) or "not-needed"
-    try:
-        from openai import OpenAI
-    except ImportError as exc:
-        raise RuntimeError("Python package 'openai' is required for vision calls.") from exc
-    kwargs = {
-        "api_key": api_key,
-        "base_url": info["api_base"],
-    }
-    if timeout:
-        kwargs["timeout"] = timeout
-    return OpenAI(**kwargs)
+    provider = get_openai_compatible_provider(model, env)
+    if not provider:
+        ensure_openai_compatible_api(env)
+    return openai_v1_client(provider, timeout=timeout or 60.0)
 
 
 def use_openai_compatible_api(env=None):
@@ -326,7 +319,7 @@ def _split_model_id(model_id):
 
 
 def _infer_provider_for_model(model_id):
-    """Best-effort provider inference for slashless LiteLLM model ids."""
+    """Best-effort provider inference for slashless OpenAI-v1 model ids."""
     lower = model_id.lower()
     if lower.startswith(("gemini", "imagen", "veo", "learnlm", "lyria")):
         return "gemini"
@@ -352,30 +345,19 @@ def _infer_provider_for_model(model_id):
 def get_openai_compatible_models(env=None):
     """Fetch model ids from an OpenAI-compatible /models endpoint."""
     env = env or get_merged_env()
-    base = get_openai_compatible_api_base(env)
-    if not base:
+    if not openai_v1_first_provider(env):
         return []
-
-    url = f"{base}/models"
-    headers = {}
-    api_key = _env_value(env, "LITELLM_API_KEY", "OPENAI_API_KEY", "OPENAI_KEY")
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
+    model_ids = []
     try:
-        response = requests.get(url, headers=headers, timeout=10)
-        response.raise_for_status()
-        payload = response.json()
+        for provider in openai_v1_providers(env):
+            try:
+                model_ids.extend(openai_v1_models(provider, timeout=10.0))
+            except Exception as exc:
+                if VERBOSE:
+                    print(f"  [VERBOSE] {provider.label} model fetch fehlgeschlagen: {exc}")
     except Exception as exc:
         if VERBOSE:
             print(f"  [VERBOSE] OpenAI-compatible model fetch fehlgeschlagen: {exc}")
-        return []
-
-    model_ids = []
-    for entry in payload.get("data", []) or []:
-        model_id = (entry or {}).get("id")
-        if model_id:
-            model_ids.append(model_id)
 
     return sorted(set(model_ids))
 
