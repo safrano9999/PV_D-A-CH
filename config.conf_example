@@ -8,7 +8,7 @@ PV_DACH_PORT=11003
 PV_DACH_LITELLM_MODEL=deepseek-v4-flash
 
 # Start the adnanh/webhook render service inside the QGIS container
-PV_DACH_QGIS_WEBHOOK_SERVER=true
+PV_DACH_QGIS_WEBHOOK_SERVER_ON=true
 
 # Internal QGIS webhook port
 PV_DACH_QGIS_WEBHOOK_SERVER_PORT=9000

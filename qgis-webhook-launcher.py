@@ -23,11 +23,11 @@ def _webhook_binary():
 
 
 def main():
-    enabled = get_bool("PV_DACH_QGIS_WEBHOOK_SERVER", False)
+    enabled = get_bool("PV_DACH_QGIS_WEBHOOK_SERVER_ON", False)
     if "--check" in sys.argv:
         return 0 if enabled else 1
     if not enabled:
-        print("PV_DACH_QGIS_WEBHOOK_SERVER is disabled.")
+        print("PV_DACH_QGIS_WEBHOOK_SERVER_ON is disabled.")
         return 0
 
     token = get("PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN")

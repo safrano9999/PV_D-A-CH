@@ -48,6 +48,6 @@ if python3 "$ROOT/qgis-webhook-launcher.py" --check; then
     systemctl --user restart "$UNIT_NAME"
 else
     systemctl --user stop "$UNIT_NAME"
-    echo "PV_DACH_QGIS_WEBHOOK_SERVER=false; service installed but not started."
+    echo "PV_DACH_QGIS_WEBHOOK_SERVER_ON=false; service installed but not started."
 fi
 systemctl --user --no-pager status "$UNIT_NAME" || true

@@ -7,7 +7,7 @@ TS_STATE="mem:"
 TS_STATEDIR="${QGIS_TS_STATEDIR:-${TS_STATEDIR:-/var/lib/tailscale}}"
 TS_HOSTNAME="${TS_HOSTNAME:-qgis}"
 TS_TUN="${QGIS_TS_TUN:-${TS_TUN:-tailscale0}}"
-WEBHOOK_ENABLED="${PV_DACH_QGIS_WEBHOOK_SERVER:-false}"
+WEBHOOK_ENABLED="${PV_DACH_QGIS_WEBHOOK_SERVER_ON:-false}"
 
 is_true() {
     case "${1,,}" in

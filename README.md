@@ -34,7 +34,7 @@ The PV D-A-CH image includes the lightweight `adnanh/webhook` binary. The
 the PV D-A-CH image it starts only when the container receives:
 
 ```ini
-PV_DACH_QGIS_WEBHOOK_SERVER=true
+PV_DACH_QGIS_WEBHOOK_SERVER_ON=true
 PV_DACH_QGIS_WEBHOOK_SERVER_PORT=9000
 PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN=<secret>
 ```
@@ -63,4 +63,4 @@ user service with:
 
 The launcher uses the same `python_header.py` configuration priority as the
 rest of PV D-A-CH. The service is installed but remains stopped while
-`PV_DACH_QGIS_WEBHOOK_SERVER=false`.
+`PV_DACH_QGIS_WEBHOOK_SERVER_ON=false`.

@@ -8,13 +8,13 @@ is_true() {
     esac
 }
 
-if ! is_true "${PV_DACH_QGIS_WEBHOOK_SERVER:-false}"; then
+if ! is_true "${PV_DACH_QGIS_WEBHOOK_SERVER_ON:-false}"; then
     exit 0
 fi
 
 port="${PV_DACH_QGIS_WEBHOOK_SERVER_PORT:-9000}"
 if [ -z "${PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN:-}" ]; then
-    echo "PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN is required when PV_DACH_QGIS_WEBHOOK_SERVER=true." >&2
+    echo "PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN is required when PV_DACH_QGIS_WEBHOOK_SERVER_ON=true." >&2
     exit 1
 fi
 case "$port" in

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-case "${PV_DACH_QGIS_WEBHOOK_SERVER:-false,,}" in
+case "${PV_DACH_QGIS_WEBHOOK_SERVER_ON:-false,,}" in
     1|true|yes|on)
         /usr/local/bin/pv-dach-qgis-webhook-start &
         webhook_pid="$!"
