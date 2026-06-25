@@ -1,10 +1,59 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+background_pids=()
+
+cleanup() {
+    if [ "${#background_pids[@]}" -gt 0 ]; then
+        kill "${background_pids[@]}" >/dev/null 2>&1 || true
+    fi
+}
+
+trap cleanup EXIT INT TERM
+
+start_tailscale() {
+    if [ -z "${TS_AUTHKEY:-}" ]; then
+        return 0
+    fi
+
+    local ts_socket="${TS_SOCKET:-/tmp/tailscaled.sock}"
+    local ts_statedir="${TS_STATE_DIR:-/var/lib/tailscale}"
+    local ts_tun="${TS_TUN:-tailscale0}"
+
+    mkdir -p "$ts_statedir"
+    tailscaled --state=mem: --statedir="$ts_statedir" --socket="$ts_socket" --tun="$ts_tun" &
+    local tsd_pid="$!"
+    background_pids+=("$tsd_pid")
+
+    for _ in $(seq 1 30); do
+        [ -S "$ts_socket" ] && break
+        sleep 1
+    done
+    if [ ! -S "$ts_socket" ]; then
+        echo "PV D-A-CH Tailscale socket did not become ready." >&2
+        return 1
+    fi
+
+    local up_args=(up --authkey="$TS_AUTHKEY" --accept-routes --accept-dns)
+    if [ -n "${TS_HOSTNAME:-}" ]; then
+        up_args+=(--hostname="$TS_HOSTNAME")
+    fi
+
+    if tailscale --socket="$ts_socket" "${up_args[@]}"; then
+        echo "PV D-A-CH Tailscale started."
+    else
+        echo "PV D-A-CH Tailscale up failed." >&2
+        return 1
+    fi
+}
+
+start_tailscale
+
 case "${PV_DACH_QGIS_WEBHOOK_SERVER_ON:-false,,}" in
     1|true|yes|on)
         /usr/local/bin/pv-dach-qgis-webhook-start &
         webhook_pid="$!"
+        background_pids+=("$webhook_pid")
         sleep 1
         if ! kill -0 "$webhook_pid" 2>/dev/null; then
             wait "$webhook_pid"

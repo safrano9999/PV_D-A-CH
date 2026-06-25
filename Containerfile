@@ -6,12 +6,19 @@ ARG WEBHOOK_VERSION=2.8.3
 WORKDIR /opt/safrano9999/PV_D-A-CH
 
 RUN set -eux; \
+    . /etc/os-release; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
       python3-pip \
       python3-venv; \
+    curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${VERSION_CODENAME}.noarmor.gpg" \
+        -o /usr/share/keyrings/tailscale-archive-keyring.gpg; \
+    curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${VERSION_CODENAME}.tailscale-keyring.list" \
+        -o /etc/apt/sources.list.d/tailscale.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends tailscale; \
     case "$(dpkg --print-architecture)" in \
       amd64) webhook_arch=amd64 ;; \
       arm64) webhook_arch=arm64 ;; \
@@ -21,6 +28,7 @@ RUN set -eux; \
     esac; \
     curl -fsSL "https://github.com/adnanh/webhook/releases/download/${WEBHOOK_VERSION}/webhook-linux-${webhook_arch}.tar.gz" \
         | tar -xz --strip-components=1 -C /usr/local/bin "webhook-linux-${webhook_arch}/webhook"; \
+    apt-get clean; \
     rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /tmp/pv-dach-requirements.txt

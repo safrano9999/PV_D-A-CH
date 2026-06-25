@@ -43,6 +43,11 @@ The external host port is configured separately with
 `PV_DACH_QGIS_WEBHOOK_SERVER_PUBLISH_PORT`. Containers on the same network use the
 internal port directly and do not need it published.
 
+If `TS_AUTHKEY` is set, the Ubuntu/QGIS container starts Tailscale during
+container init using the same generic key name as the container stacks. This
+requires the container-side `PV_DACH_CAPABILITIES` and `PV_DACH_DEVICES`
+defaults from `container.example`.
+
 PV D-A-CH instances without a local QGIS runtime use the service with:
 
 ```ini

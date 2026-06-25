@@ -325,25 +325,6 @@ def detect_source():
                 print(f"  [VERBOSE] Auto-Detection: {runtime} nicht gefunden")
             continue
 
-    qgis_host = "qgis"
-    qgis_user = os.environ.get("QGIS_TS_USER", "root")
-    if shutil.which("tailscale"):
-        try:
-            test = subprocess.run(
-                ["tailscale", "ssh", f"{qgis_user}@{qgis_host}", "python3", "-c", "print('ok')"],
-                capture_output=True, text=True, timeout=10,
-            )
-            if test.returncode == 0 and "ok" in test.stdout:
-                if shared.VERBOSE:
-                    print(f"  [VERBOSE] Auto-Detection: QGIS via tailscale ssh {qgis_user}@{qgis_host}")
-                return "qgis"
-            elif shared.VERBOSE:
-                preview = test.stderr.strip().splitlines()[:3]
-                print(f"  [VERBOSE] Tailscale-QGIS nicht verfügbar → {' | '.join(preview)}")
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            if shared.VERBOSE:
-                print("  [VERBOSE] Tailscale-QGIS nicht erreichbar")
-
     if shared.VERBOSE:
         print("  [VERBOSE] Auto-Detection: kein QGIS → direct")
     return "direct"
@@ -797,17 +778,11 @@ def _fetch_image_qgis_webhook(base_url, payload):
 
 
 def _run_qgis_script(script):
-    """Run embedded PyQGIS script locally, via tailscale ssh, podman, or docker."""
-    qgis_host = "qgis"
-    qgis_user = os.environ.get("QGIS_TS_USER", "root")
+    """Run embedded PyQGIS script locally, via podman, or via docker."""
     commands = [
         (["python3", "-c", script], None),
         (["podman", "exec", "qgis", "python3", "-c", script], None),
         (["docker", "exec", "qgis", "python3", "-c", script], None),
-        ([
-            "tailscale", "ssh", f"{qgis_user}@{qgis_host}",
-            "env", "PYTHONPATH=/usr/share/qgis/python", "python3", "-"
-        ], script),
     ]
 
     last_result = None

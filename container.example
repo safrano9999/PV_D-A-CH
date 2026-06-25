@@ -3,3 +3,7 @@ PV_DACH_PUBLISH_PORT=11003
 
 # QGIS webhook host port when explicitly published
 PV_DACH_QGIS_WEBHOOK_SERVER_PUBLISH_PORT=11007
+
+# Tailscale in this container needs TUN access when TS_AUTHKEY is set.
+PV_DACH_CAPABILITIES=NET_ADMIN,NET_RAW
+PV_DACH_DEVICES=/dev/net/tun
