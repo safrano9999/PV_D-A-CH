@@ -56,9 +56,9 @@ def _env_value(env, *keys):
 
 def db_table_prefix(env=None):
     env = env or get_merged_env()
-    prefix = env.get("PV_DACH_DB_TABLE_PREFIX", "pv_dach").strip()
+    prefix = env.get("PV_DACH_DB_PREFIX", "pv_dach").strip()
     if prefix and not VALID_IDENTIFIER.fullmatch(prefix):
-        raise ValueError("PV_DACH_DB_TABLE_PREFIX must be empty or a valid SQL identifier")
+        raise ValueError("PV_DACH_DB_PREFIX must be empty or a valid SQL identifier")
     return prefix
 
 
