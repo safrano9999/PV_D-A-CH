@@ -28,7 +28,7 @@ ENV_FILE = ".env"
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 CONFIG_FILE = "PV_D-A-CH.toml"
 MAP_SOURCES_FILE = "map_sources.toml"
-DEFAULT_MODEL_ENV_KEYS = ("PV_DACH_OPENAI_V1_MODEL",)
+DEFAULT_MODEL_ENV_KEYS = ("PV_DACH_OPENAI_V1_DEFAULT_LLM",)
 VALID_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 # ─── Mutable Globals (set from main, read everywhere via shared.VERBOSE) ──
