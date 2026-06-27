@@ -28,6 +28,7 @@ ENV_FILE = ".env"
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 CONFIG_FILE = "PV_D-A-CH.toml"
 MAP_SOURCES_FILE = "map_sources.toml"
+SQLITE_DB_FILE = Path(__file__).resolve().parent.parent / "STATE" / "pv_dach.sqlite3"
 DEFAULT_MODEL_ENV_KEYS = ("PV_DACH_OPENAI_V1_DEFAULT_LLM",)
 VALID_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -139,14 +140,25 @@ def load_env():
     env = get_merged_env()
     backend = normalize_db_backend(_env_value(env, "PV_DACH_DB_BACKEND"))
 
-    db_values = {
-        "host": _env_value(env, "PV_DACH_DB_HOST"),
-        "port": _env_value(env, "PV_DACH_DB_PORT"),
-        "user": _env_value(env, "PV_DACH_DB_USER"),
-        "password": _env_value(env, "PV_DACH_DB_PW"),
-        "database": _env_value(env, "PV_DACH_DB_NAME"),
+    if backend == "sqlite":
+        return {
+            "backend": backend,
+            "host": "",
+            "port": "",
+            "user": "",
+            "password": "",
+            "database": str(SQLITE_DB_FILE),
+        }
+
+    db_keys = {
+        "host": "PV_DACH_DB_HOST",
+        "port": "PV_DACH_DB_PORT",
+        "user": "PV_DACH_DB_USER",
+        "password": "PV_DACH_DB_PW",
+        "database": "PV_DACH_DB_NAME",
     }
-    missing = [f"PV_DACH_DB_{name.upper()}" for name, value in db_values.items() if not value]
+    db_values = {name: _env_value(env, key) for name, key in db_keys.items()}
+    missing = [db_keys[name] for name, value in db_values.items() if not value]
     if missing:
         print(f"✘ Fehlende Env-Variablen: {', '.join(missing)}")
         sys.exit(1)
@@ -168,6 +180,10 @@ def load_env():
 
 
 def get_engine(db_cfg):
+    if db_cfg.get("backend") == "sqlite":
+        database = Path(db_cfg["database"])
+        database.parent.mkdir(parents=True, exist_ok=True)
+        return create_engine(f"sqlite:///{database}", pool_pre_ping=True)
     if db_cfg.get("backend") == "postgresql":
         user = quote_plus(db_cfg["user"])
         password = quote_plus(db_cfg["password"])
@@ -187,12 +203,17 @@ def normalize_db_backend(value):
         "psql": "postgresql",
         "mysql": "mysql",
         "mariadb": "mysql",
+        "sqlite": "sqlite",
+        "sqlite3": "sqlite",
     }
     return aliases.get(raw, raw)
 
 
 def default_db_port(backend):
-    return 5432 if normalize_db_backend(backend) == "postgresql" else 3306
+    normalized = normalize_db_backend(backend)
+    if normalized == "sqlite":
+        return ""
+    return 5432 if normalized == "postgresql" else 3306
 
 
 def db_backend_name():
@@ -203,10 +224,16 @@ def db_backend_name():
 
 def numeric_prefix_sort_expr(column_name):
     """Return a dialect-safe SQL expression to sort by a leading numeric prefix."""
-    if db_backend_name() == "postgresql":
+    backend = db_backend_name()
+    if backend == "postgresql":
         return (
             f"CASE WHEN {column_name} ~ '^[0-9]+' "
             f"THEN CAST(SUBSTRING({column_name} FROM '^[0-9]+') AS INTEGER) END"
+        )
+    if backend == "sqlite":
+        return (
+            f"CASE WHEN {column_name} GLOB '[0-9]*' "
+            f"THEN CAST({column_name} AS INTEGER) END"
         )
     return (
         f"CASE WHEN {column_name} REGEXP '^[0-9]+' "
