@@ -28,7 +28,7 @@ ENV_FILE = ".env"
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 CONFIG_FILE = "PV_D-A-CH.toml"
 MAP_SOURCES_FILE = "map_sources.toml"
-SQLITE_DB_FILE = Path(__file__).resolve().parent.parent / "STATE" / "pv_dach.sqlite3"
+SQLITE_DB_FILE = Path(__file__).resolve().parent.parent / "sqlite" / "pv_dach.sqlite3"
 DEFAULT_MODEL_ENV_KEYS = ("PV_DACH_OPENAI_V1_DEFAULT_LLM",)
 VALID_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
