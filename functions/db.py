@@ -171,7 +171,7 @@ def ensure_schema(engine, metadata):
         if "uq_address" in indexes:
             drop_index(conn, "uq_address")
             print("Migration: Alter Index 'uq_address' entfernt")
-        if "uq_address_country" not in unique_constraints and "uq_address_country" not in indexes:
+        if UNIQUE_ADDRESS_INDEX not in unique_constraints and UNIQUE_ADDRESS_INDEX not in indexes:
             conn.execute(
                 text(
                     f"CREATE UNIQUE INDEX {UNIQUE_ADDRESS_INDEX} ON {PV_DACH_TABLE} (country, plz, address_id)"
