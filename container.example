@@ -3,3 +3,6 @@ PV_DACH_PUBLISH_PORT=11080
 
 #required: PV_D-A-CH QGIS webhook published host port
 PV_DACH_QGIS_WEBHOOK_SERVER_PUBLISH_PORT=11081
+
+#default-preset: ${CONTAINER_NAME}-tailscale:/var/lib/tailscale:Z
+TAILSCALE_VOLUMES=${CONTAINER_NAME}-tailscale:/var/lib/tailscale:Z
