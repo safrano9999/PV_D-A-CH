@@ -5,6 +5,7 @@ from pathlib import Path
 
 import shared
 from imagery import _image_to_b64
+from openai_v1_stream import consume_openai_v1_stream
 
 
 def _normalize_openai_model(model):
@@ -44,7 +45,7 @@ def _call_openai_compatible(model, messages, timeout):
     payload = {
         "model": _normalize_openai_model(model),
         "messages": messages,
-        "stream": False,
+        "stream": provider.stream,
     }
 
     url = f"{api_base}/chat/completions"
@@ -60,10 +61,12 @@ def _call_openai_compatible(model, messages, timeout):
     except Exception as exc:
         raise RuntimeError(f"OpenAI-compatible API error from {api_base}/chat/completions: {exc}") from exc
 
+    if provider.stream:
+        return consume_openai_v1_stream(response)
     try:
         content = response.choices[0].message.content
     except (AttributeError, IndexError, TypeError) as exc:
-        raise RuntimeError(f"Unexpected OpenAI-compatible response: {response!r}") from exc
+        raise RuntimeError("Unexpected OpenAI-compatible response shape.") from exc
     if isinstance(content, list):
         content = "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
     return (content or "").strip()
