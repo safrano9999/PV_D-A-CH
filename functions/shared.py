@@ -1,7 +1,7 @@
 """Shared config, constants, globals for PV D-A-CH."""
 
-from python_header import (  # noqa: F401 — loads .env
-    get,
+from python_header import get  # noqa: F401 — loads .env
+from openai_v1 import (
     openai_v1_client,
     openai_v1_first_provider,
     openai_v1_models,

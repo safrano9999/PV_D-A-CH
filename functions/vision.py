@@ -5,7 +5,7 @@ from pathlib import Path
 
 import shared
 from imagery import _image_to_b64
-from openai_v1_stream import consume_openai_v1_stream
+from openai_v1 import consume_openai_v1_stream
 
 
 def _normalize_openai_model(model):
