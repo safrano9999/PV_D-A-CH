@@ -1,4 +1,4 @@
-FROM public.ecr.aws/docker/library/ubuntu:24.04@sha256:561618e2c15bf2397621dd04f96926663a3b5616c189cf7e38db7e82f5c538ea
+FROM docker.io/qgis/qgis:latest
 
 ENV PYTHONUNBUFFERED=1 \
     PV_DACH_QGIS_OUTPUT_DIR=/data/qgis_output
@@ -11,19 +11,14 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
-      gnupg \
       python3-pip \
       python3-venv; \
-    curl -fsSL https://download.qgis.org/downloads/qgis-archive-keyring.gpg \
-        -o /usr/share/keyrings/qgis-archive-keyring.gpg; \
-    echo "deb [signed-by=/usr/share/keyrings/qgis-archive-keyring.gpg] https://qgis.org/ubuntu ${VERSION_CODENAME} main" \
-        > /etc/apt/sources.list.d/qgis.list; \
     curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${VERSION_CODENAME}.noarmor.gpg" \
         -o /usr/share/keyrings/tailscale-archive-keyring.gpg; \
     curl -fsSL "https://pkgs.tailscale.com/stable/ubuntu/${VERSION_CODENAME}.tailscale-keyring.list" \
         -o /etc/apt/sources.list.d/tailscale.list; \
     apt-get update; \
-    apt-get install -y --no-install-recommends qgis python3-qgis tailscale; \
+    apt-get install -y --no-install-recommends tailscale; \
     case "$(dpkg --print-architecture)" in \
       amd64) webhook_arch=amd64 ;; \
       arm64) webhook_arch=arm64 ;; \
