@@ -19,7 +19,7 @@ import requests
 
 
 IDENTITY_COLUMNS = ("osm_type", "osm_id", "latitude", "longitude")
-DEFAULT_COLUMNS = ("addr:street", "addr:housenumber", "addr:postcode", "addr:city")
+DEFAULT_COLUMNS = ("addr:housenumber", "addr:street", "addr:postcode", "addr:city")
 DEFAULT_URL = "https://overpass-api.de/api/interpreter"
 MAX_BYTES = 256 * 1024 * 1024
 MAX_ROWS = 1_000_000
@@ -50,7 +50,7 @@ def spreadsheet_cell(value):
 class OSMExport:
     """One validated export. Inputs never become code, paths, or arbitrary URLs."""
 
-    def __init__(self, bbox, columns=None, filters=None, output="addresses.csv", spreadsheet_safe=True):
+    def __init__(self, bbox, columns=None, filters=None, output="addresses.csv", spreadsheet_safe=True, complete_columns=False):
         if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
             raise ValueError("bbox must contain south, west, north, east")
         if any(isinstance(v, bool) for v in bbox):
@@ -66,7 +66,14 @@ class OSMExport:
             raise ValueError("columns must be 1–128 OSM tag names or prefix patterns such as addr:*")
         if any(c in IDENTITY_COLUMNS for c in self.columns):
             raise ValueError("OSM identity and coordinate columns are included automatically")
+        self.complete_columns = complete_columns
+        if type(complete_columns) is not bool:
+            raise ValueError("complete_columns must be boolean")
+        if complete_columns and any("*" in c for c in self.columns):
+            raise ValueError("complete_columns requires explicit tag names")
         self.filters = {"addr:housenumber": "*"} if filters is None else filters
+        if complete_columns and (filters is None or isinstance(filters, dict)):
+            self.filters = {**dict.fromkeys(self.columns, "*"), **(filters or {})}
         if not isinstance(self.filters, dict) or not 1 <= len(self.filters) <= 32:
             raise ValueError("provide 1–32 tag filters")
         for key, value in self.filters.items():
@@ -124,6 +131,8 @@ class OSMExport:
                         if kind not in {"node", "way", "relation"} or type(identifier) is not int:
                             raise ValueError("invalid OSM element")
                         tags = element.get("tags", {})
+                        if self.complete_columns and any(not tags.get(key, "").strip() for key in self.columns):
+                            continue
                         selected = {k: v for k, v in tags.items() if any(fnmatch.fnmatchcase(k, c) for c in self.columns)}
                         if any(not isinstance(v, str) for v in selected.values()):
                             raise ValueError("OSM tags must be strings")
@@ -143,18 +152,19 @@ class OSMExport:
                 staged = scratch / "export.csv"
                 with staged.open("w", newline="", encoding="utf-8") as handle:
                     writer = csv.writer(handle)
-                    writer.writerow([*IDENTITY_COLUMNS, *columns])
+                    header = columns if self.complete_columns else [*IDENTITY_COLUMNS, *columns]
+                    writer.writerow(header)
                     for kind, identifier, lat, lon, values in db.execute("SELECT * FROM rows ORDER BY kind,id"):
                         values = json.loads(values)
                         cells = [values.get(k, "") for k in columns]
                         if self.spreadsheet_safe:
                             cells = [spreadsheet_cell(v) for v in cells]
-                        writer.writerow([kind, identifier, lat, lon, *cells])
+                        writer.writerow(cells if self.complete_columns else [kind, identifier, lat, lon, *cells])
                     handle.flush()
                     os.fsync(handle.fileno())
                 # Atomic no-clobber publication; concurrent calls cannot overwrite files or symlinks.
                 os.link(staged, destination)
-        return {"status": "done", "path": str(destination), "rows": count, "columns": [*IDENTITY_COLUMNS, *columns], "bbox": self.bbox}
+        return {"status": "done", "path": str(destination), "rows": count, "columns": header, "bbox": self.bbox}
 
 
 def main():

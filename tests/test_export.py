@@ -54,6 +54,19 @@ class ExportTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): OSMExport([0, 0, 1, 1]).run()
         self.assertFalse((Path(self.temp.name) / "addresses.csv").exists())
 
+    def test_complete_address_columns(self):
+        keys = ["addr:housenumber", "addr:street", "addr:postcode", "addr:city"]
+        full = dict(zip(keys, ["12a", "Main", "01234", "Town"]))
+        rows = [{"type": "node", "id": i, "tags": tags} for i, tags in enumerate(
+            [full, {**full, "addr:city": "  "}, {k: v for k, v in full.items() if k != "addr:street"}], 1)]
+        export = OSMExport([0, 0, 1, 1], complete_columns=True)
+        self.assertEqual(export.filters, dict.fromkeys(keys, "*"))
+        with patch("osm_export.requests.post", return_value=Response({"elements": rows})):
+            result = export.run()
+        with Path(result["path"]).open(newline="") as handle:
+            self.assertEqual(list(csv.reader(handle)), [keys, list(full.values())])
+        self.assertEqual((result["columns"], result["rows"]), (keys, 1))
+
     def test_empty_result_has_headers(self):
         with patch("osm_export.requests.post", return_value=Response({"elements": []})):
             result = OSMExport([0, 0, 1, 1]).run()

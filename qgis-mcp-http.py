@@ -33,14 +33,20 @@ async def _api(method, path, payload=None):
 
 @mcp.tool()
 async def osm_export_csv(bbox: list[float], columns: list[str] | None = None,
-                         filters: dict[str, str] | None = None, output: str = "addresses.csv") -> dict:
+                         filters: dict[str, str] | None = None, output: str = "addresses.csv",
+                         complete_columns: bool | None = None) -> dict:
     """Start an OSM CSV export. bbox is south,west,north,east; addr:* selects all address tags.
 
-    Filters are ANDed exact tag values; '*' means existence. CSV is written to
+    With only bbox and output, export exactly house number, street, postcode and city;
+    each row must have all four tags. complete_columns=True applies the same rule
+    to custom literal columns. Filters are ANDed; '*' means existence. CSV is written to
     PV_DACH_OSM_EXPORT_DIR, never returned inline. Poll osm_export_status(job_id).
     Ways/relations use Overpass bounding-box centers, not address-point coordinates.
     """
-    return await _api("POST", "/api/osm/exports", {"bbox": bbox, "columns": columns, "filters": filters, "output": output})
+    if complete_columns is None:
+        complete_columns = columns is None and filters is None
+    return await _api("POST", "/api/osm/exports", {"bbox": bbox, "columns": columns, "filters": filters,
+                      "output": output, "complete_columns": complete_columns})
 
 
 @mcp.tool()

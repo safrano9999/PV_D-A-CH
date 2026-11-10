@@ -69,6 +69,7 @@ class OSMExportRequest(BaseModel):
     filters: dict[str, str] | None = None
     output: str = "addresses.csv"
     spreadsheet_safe: bool = True
+    complete_columns: bool = False
 
 
 @app.post("/api/osm/exports", status_code=202)

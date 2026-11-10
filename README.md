@@ -53,7 +53,11 @@ not the separate Overpass container. Operator-configured internal endpoints are
 supported; callers cannot supply an arbitrary target URL.
 
 MCP tools `osm_export_csv` and `osm_export_status` use the same background worker
-as `POST /api/osm/exports` and `GET /api/osm/exports/{job_id}`. Starting a job returns
+as the HTTP API. Calling `osm_export_csv` with just `bbox` and `output` writes
+four columns in order: `addr:housenumber`, `addr:street`, `addr:postcode`,
+`addr:city`. Each record must contain a nonblank value in every column.
+Custom literal columns can use this projection with `complete_columns=true`.
+Use `POST /api/osm/exports` and `GET /api/osm/exports/{job_id}` for HTTP. Starting a job returns
 immediately; poll until `done` or `failed`. The CSV stays on disk and only its path,
 columns and row count pass through MCP. One export runs at a time, without QGIS or
 the application database. Example request:
