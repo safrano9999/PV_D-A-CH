@@ -991,9 +991,7 @@ def save_datasheet(image, plz, street, housenumber, osm_context, vision_result, 
             y += line_height
 
     # ─── Speichern ───
-    safe_street = street.replace(" ", "_").replace("/", "_")
-    safe_hn = housenumber.replace("/", "_")
-    filename = f"{plz}_{safe_street}_{safe_hn}.jpg"
+    filename = shared.image_filename(plz, street, housenumber)
 
     out_dir = Path("output")
     out_dir.mkdir(exist_ok=True)

@@ -44,6 +44,14 @@ def main():
     signal.signal(signal.SIGINT, stop)
     try:
         start(["Xvfb", ":99", "-screen", "0", "1280x1024x24", "-nolisten", "tcp"])
+        for _ in range(100):
+            if Path("/tmp/.X11-unix/X99").exists():
+                break
+            if children[0].poll() is not None:
+                raise RuntimeError("Xvfb failed to start")
+            time.sleep(0.1)
+        else:
+            raise TimeoutError("Xvfb display did not become ready")
         start(["qgis", "--nologo", "--noplugins", "--noversioncheck", "--profiles-path", "/data/qgis-profiles", "--code", str(ROOT / "qgis-mcp-startup.py")])
         deadline = time.monotonic() + 120
         while True:

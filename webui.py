@@ -465,9 +465,12 @@ def api_osm_add_tag():
 
 @app.post("/api/vision/questions")
 async def api_save_questions(request: Request):
+    global config
     data = await request.json()
     questions = data.get("questions", [])
     core.save_vision_questions(questions)
+    config = shared.load_config()
+    await asyncio.to_thread(ensure_vision_columns, engine, config)
     return {"status": "ok", "count": len(questions)}
 
 
@@ -487,6 +490,7 @@ async def api_save_defaults(request: Request):
         if "questions" in data:
             core.save_vision_questions(data["questions"])
         config = shared.load_config()
+        ensure_vision_columns(engine, config)
         return {"status": "ok", "file": str(shared.CONFIG_FILE), "changes": changes}
 
     return await asyncio.to_thread(_do_save)

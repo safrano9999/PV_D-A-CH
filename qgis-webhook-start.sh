@@ -13,7 +13,8 @@ if ! is_true "${PV_DACH_QGIS_WEBHOOK_SERVER_ON:-false}"; then
 fi
 
 port="${PV_DACH_QGIS_WEBHOOK_SERVER_PORT:-9000}"
-if [ -z "${PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN:-}" ]; then
+token="${PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN:-}"
+if [ "${#token}" -lt 32 ] || [[ "$token" == example* ]]; then
     echo "PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN is required when PV_DACH_QGIS_WEBHOOK_SERVER_ON=true." >&2
     exit 1
 fi

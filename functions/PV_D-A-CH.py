@@ -173,9 +173,7 @@ def run_vision_pipeline(engine, args, config):
 
             if args.picsonly:
                 if imagery_cfg.get("savepic", False):
-                    safe_street = street.replace(" ", "_").replace("/", "_")
-                    safe_hn = housenumber.replace("/", "_")
-                    filename = f"{row_plz}_{safe_street}_{safe_hn}.jpg"
+                    filename = shared.image_filename(row_plz, street, housenumber)
                     out_dir = Path("output")
                     out_dir.mkdir(exist_ok=True)
                     clean_image.save(str(out_dir / filename), "JPEG", quality=90)
@@ -259,9 +257,7 @@ def run_vision_pipeline(engine, args, config):
                 save_datasheet(grid_image, row_plz, street, housenumber, osm_context, result, config,
                                grid_labels=grid_labels if grid_labels else None,
                                calibration_info=calibration_info)
-                safe_street = street.replace(" ", "_").replace("/", "_")
-                safe_hn = housenumber.replace("/", "_")
-                datasheet_path = Path("output") / f"{row_plz}_{safe_street}_{safe_hn}.jpg"
+                datasheet_path = Path("output") / shared.image_filename(row_plz, street, housenumber)
 
             # Interactive: Datenblatt anzeigen, continue/reference
             # Für Referenz: Crop bevorzugt, sonst clean_image

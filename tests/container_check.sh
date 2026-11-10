@@ -22,10 +22,10 @@ ready() {
   return 1
 }
 ready
-docker exec "$name" /opt/pv-dach-venv/bin/python /tests/runtime_check.py
+docker exec -w /data/app "$name" /opt/pv-dach-venv/bin/python /tests/runtime_check.py
 python tests/browser_check.py
 docker restart "$name"
 ready
-docker exec "$name" /opt/pv-dach-venv/bin/python /tests/runtime_check.py
+docker exec -w /data/app "$name" /opt/pv-dach-venv/bin/python /tests/runtime_check.py
 docker exec "$name" rpm -q qgis python3-qgis
 docker exec "$name" /opt/pv-dach-venv/bin/pip freeze > resolved-packages.txt

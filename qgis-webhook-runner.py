@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from urllib.parse import urlencode
 
 
 REQUEST_ENV = "PV_DACH_QGIS_REQUEST_FILE"
@@ -128,12 +129,10 @@ def _render(payload):
         )
 
         if source_type == "wms":
-            uri = (
-                f"url={source_url}&layers={layer_name}&styles=&format=image/jpeg"
-                "&crs=EPSG:4326&IgnoreGetMapUrl=1"
-            )
+            uri = urlencode({"url": source_url, "layers": layer_name, "styles": "", "format": "image/jpeg",
+                             "crs": "EPSG:4326", "IgnoreGetMapUrl": "1"})
         else:
-            uri = f"type=xyz&url={source_url}"
+            uri = urlencode({"type": "xyz", "url": source_url})
         satellite = QgsRasterLayer(uri, "sat", "wms")
         if not satellite.isValid():
             raise RuntimeError("QGIS raster layer is invalid")

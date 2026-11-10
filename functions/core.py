@@ -414,7 +414,7 @@ def run_pipeline(jobs, job_id, ids, options, engine, config_loader):
                     if savepic:
                         pic_dir = Path("output")
                         pic_dir.mkdir(parents=True, exist_ok=True)
-                        fname = f"{plz}_{addr.get('street','')}_{housenumber}_{job_id}.jpg".replace(" ", "_")
+                        fname = shared.image_filename(plz, addr.get("street"), housenumber, job_id)
                         display_img.save(pic_dir / fname, format="JPEG")
                         log(jobs, job_id, f"  Gespeichert: {pic_dir / fname}")
 
