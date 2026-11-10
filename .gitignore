@@ -7,6 +7,11 @@ docker-compose.yml
 venv/
 __pycache__/
 /.systemd/
+/*-baremetal.service
+/*_config.conf
+/*_container.conf
+/*-compose.yml
+/*.env
 *.pyc
 .pytest_cache/
 .mypy_cache/

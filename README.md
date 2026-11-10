@@ -10,9 +10,15 @@ The original Ubuntu `Containerfile` remains separate. Build and image tests run
 only on GitHub-hosted runners through the workflow maintained in
 `SCRIPTS/githubactions/PV_D-A-CH`; no local image builds are needed.
 
-The new `fedora45-ai-pv-dach.*_example` triple is selected by the existing central
-`config.sh`. That shared script is unchanged. Run configuration in the deployment
-directory and inspect the generated Quadlet. Its image command must be preserved.
+Run `./setup.sh` without options in the deployment directory. It invokes the
+unchanged central `config.sh`, which selects the `fedora45-ai-pv-dach.*_example`
+triple, and produces `pv-dach-qgis.container` plus `pv-dach-qgis-baremetal.service`.
+Existing configuration is reused by the configurator. Setup prints the `ln -s`
+commands; it does not link units, pull images or start services automatically.
+The Quadlet runs the complete QGIS/MCP/API image. The alternative native service
+runs the WebUI/API with an already installed `.venv`, `venv`, or system Python;
+QGIS Desktop/MCP must be provisioned separately for that mode. Do not start both
+alternatives together. Inspect the generated Quadlet and preserve its image command.
 Oracle uses ordinary explicit Podman pulls; core/Rafael image adoption uses Smart1.
 
 The Fedora image runs as UID 1000. Use `UserNS=keep-id:uid=1000,gid=1000` with
