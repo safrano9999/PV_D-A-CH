@@ -6,6 +6,7 @@ No Flask/HTTP dependencies. Returns plain dicts/lists.
 import gc
 import io
 import json
+import os
 import threading
 import uuid
 from datetime import datetime
@@ -13,7 +14,7 @@ from pathlib import Path
 
 import shared
 
-VISION_QUESTIONS_FILE = Path(__file__).resolve().parent.parent / "vision_questions.toml"
+VISION_QUESTIONS_FILE = Path(os.environ.get("PV_DACH_CONFIG_DIR", str(Path(__file__).resolve().parent.parent))) / "vision_questions.toml"
 
 try:
     import tomllib
@@ -137,18 +138,10 @@ def load_vision_questions(config: dict) -> list[dict]:
 
 def save_vision_questions(questions: list[dict]):
     """Save vision questions to separate TOML."""
-    lines = ["# Vision Questions – managed by WebUI\n"]
-    for q in questions:
-        key = q["key"].strip().replace(" ", "_").lower()
-        lines.append(f'[questions.{key}]')
-        lines.append(f'name = "{q.get("name", key)}"')
-        lines.append(f'type = "{q["type"]}"')
-        lines.append(f'active = {"true" if q.get("active", True) else "false"}')
-        lines.append(f'certainty = {"true" if q.get("certainty", True) else "false"}')
-        qtext = q["question"].replace('\\', '\\\\').replace('"', '\\"')
-        lines.append(f'question = "{qtext}"')
-        lines.append("")
-    VISION_QUESTIONS_FILE.write_text("\n".join(lines), encoding="utf-8")
+    from settings_store import LOCK, atomic_toml, question_document
+    document = question_document(questions)
+    with LOCK:
+        atomic_toml(VISION_QUESTIONS_FILE, document)
 
 
 # ── Pipeline ───────────────────────────────────────────────────────────────
@@ -156,7 +149,7 @@ def save_vision_questions(questions: list[dict]):
 
 def log(jobs: dict, job_id: str, msg: str):
     """Append a log line to the job and persist to file."""
-    jobs[job_id]["log"] += msg + "\n"
+    jobs[job_id]["log"] = (jobs[job_id]["log"] + msg + "\n")[-1_000_000:]
     with open("/tmp/webui_pipeline.log", "a") as f:
         f.write(f"[{job_id}] {msg}\n")
 
@@ -449,7 +442,9 @@ def run_pipeline(jobs, job_id, ids, options, engine, config_loader):
                         }
                         log(jobs, job_id, "  Warte auf Review...")
                         job["review_event"].clear()
-                        job["review_event"].wait()
+                        while not job["review_event"].wait(timeout=1):
+                            if job["stop"]:
+                                break
 
                         resp = job["review_response"]
                         job["pending_review"] = None

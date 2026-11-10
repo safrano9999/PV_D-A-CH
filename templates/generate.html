@@ -365,11 +365,11 @@ function showReview(result) {
       const v = val !== null ? val : '';
       const isTextarea = key.includes('reasoning') || (typeof v === 'string' && v.length > 80);
       const switchHtml = `<label class="switch ref-switch" style="display:none; flex-shrink:0; margin-top:1.2rem;">
-        <input type="checkbox" class="ref-field-toggle" data-ref-field="${key}" checked>
+        <input type="checkbox" class="ref-field-toggle" data-ref-field="${escapeHtml(key)}" checked>
         <span class="slider"></span></label>`;
       const fieldHtml = isTextarea
-        ? `<div style="flex:1;"><label>${key}</label><textarea data-field="${key}" rows="4" style="width:100%;">${v}</textarea></div>`
-        : `<div style="flex:1;"><label>${key}</label><input type="text" value="${v}" data-field="${key}"></div>`;
+        ? `<div style="flex:1;"><label>${escapeHtml(key)}</label><textarea data-field="${escapeHtml(key)}" rows="4" style="width:100%;">${escapeHtml(v)}</textarea></div>`
+        : `<div style="flex:1;"><label>${escapeHtml(key)}</label><input type="text" value="${escapeHtml(v)}" data-field="${escapeHtml(key)}"></div>`;
       div.innerHTML = switchHtml + fieldHtml;
       container.appendChild(div);
     }

@@ -4,7 +4,7 @@ name: Example files release
 on:
   push:
     branches:
-      - "**"
+      - main
     paths:
       - "**/*example*"
       - "**/config*.container"

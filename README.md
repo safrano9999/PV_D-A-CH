@@ -2,6 +2,86 @@
 
 Minimal runtime repo for the PV D-A-CH FastAPI/WebUI pipeline.
 
+## Fedora 45 / Oracle ARM64 variant
+
+`Containerfile.fedora45` uses Fedora 45 stable packages, QGIS 4.2.3 and the
+QGIS MCP 0.15.2 source pinned to its release commit. QGIS itself is not compiled.
+The original Ubuntu `Containerfile` remains separate. Build and image tests run
+only on GitHub-hosted runners through the workflow maintained in
+`SCRIPTS/githubactions/PV_D-A-CH`; no local image builds are needed.
+
+The new `fedora45-ai-pv-dach.*_example` triple is selected by the existing central
+`config.sh`. That shared script is unchanged. Run configuration in the deployment
+directory and inspect the generated Quadlet. Its image command must be preserved.
+Oracle uses ordinary explicit Podman pulls; core/Rafael image adoption uses Smart1.
+
+The Fedora image runs as UID 1000. Use `UserNS=keep-id:uid=1000,gid=1000` with
+rootless Podman so an ubuntu-owned bind directory stays writable. Persist `/data`
+and optionally mount a separate host directory at `/data/exports`. No host ports
+are published by default. Attach to the same network as Caddy and Overpass.
+
+Fixed internal endpoints:
+
+* HTTP API and WebUI: `http://pv-dach-qgis:9000`
+* Streamable HTTP MCP: `http://pv-dach-qgis:8000/mcp`
+* QGIS plugin socket: `127.0.0.1:9876`, private to this container
+
+Set different random values of at least 32 characters for `PV_DACH_API_TOKEN`
+and `PV_DACH_MCP_TOKEN`. The API accepts Bearer authentication; the WebUI also
+accepts HTTP Basic (any username, API token as password). MCP requires its own
+Bearer token. QGIS MCP includes powerful code-execution and file tools and must
+remain behind this authentication and a trusted proxy. Only the Overpass data
+service is intended to be public without authentication. Internal ports cannot
+be changed through the examples; only host mappings/reverse-proxy ports vary.
+
+The Fedora supervisor starts a real QGIS Desktop session under Xvfb, the MCP server
+and one API worker. A required process exiting stops the container so systemd can
+restart it. Application TOML, SQLite and the QGIS profile live in `/data`; image
+updates do not reset operator configuration. The image contains no Podman socket.
+
+## OSM CSV export bridge
+
+Set `PV_DACH_OVERPASS_URL=http://geo-pilot-overpass:80/api/interpreter` and
+`PV_DACH_OSM_EXPORT_DIR=/data/exports`. Loopback would address the QGIS container,
+not the separate Overpass container. Operator-configured internal endpoints are
+supported; callers cannot supply an arbitrary target URL.
+
+MCP tools `osm_export_csv` and `osm_export_status` use the same background worker
+as `POST /api/osm/exports` and `GET /api/osm/exports/{job_id}`. Starting a job returns
+immediately; poll until `done` or `failed`. The CSV stays on disk and only its path,
+columns and row count pass through MCP. One export runs at a time, without QGIS or
+the application database. Example request:
+
+```json
+{"bbox":[48.13,11.56,48.15,11.59],"filters":{"addr:housenumber":"*"},"columns":["addr:*","name"],"output":"munich.csv"}
+```
+
+The bbox order is south, west, north, east. Filters are ANDed; `*` means a tag must
+exist, other values are exact matches. Nodes, ways and relations are included and
+deduplicated by OSM type/ID. Ways/relations use Overpass bounding-box centers, which
+are representative coordinates, not precise address points or guaranteed points
+inside the requested rectangle. Missing tags are blank. Only data actually present
+on the configured server can be exported. City/PLZ geocoding is not part of this
+rectangle tool.
+
+Exports use bounded downloads (256 MiB), disk staging (up to one million rows),
+at most 512 matching tag columns and atomic no-overwrite publication. Overpass
+error remarks fail the job even after HTTP 200. Existing filenames/symlinks are
+rejected. Formula-like CSV cells are prefixed with an apostrophe by default; raw
+values are available through the API's explicit `spreadsheet_safe=false` option.
+Job status survives restart; interrupted jobs are reported as failed. Operators
+own export retention and disk capacity; successful exports are never auto-deleted.
+
+Direct invocation inside the container:
+
+```sh
+/opt/pv-dach-venv/bin/python functions/osm_export.py \
+  --bbox 48.13 11.56 48.15 11.59 --columns 'addr:*' --output munich.csv
+```
+
+The existing PLZ import (`/api/osm/run`) remains separate and writes to the PV
+database. The CSV exporter does not require country/postcode area polygons.
+
 ## Local Setup
 
 Copy the examples and fill the runtime values:

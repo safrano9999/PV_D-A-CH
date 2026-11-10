@@ -36,6 +36,11 @@ def _text(payload, key, maximum, required=False):
 
 
 def _load_request():
+    if sys.argv[1:] == ["--stdin"]:
+        payload = json.load(sys.stdin)
+        if not isinstance(payload, dict):
+            raise ValueError("request must be a JSON object")
+        return payload
     request_file = os.environ.get(REQUEST_ENV, "").strip()
     if not request_file:
         raise ValueError(f"missing {REQUEST_ENV}")
@@ -48,7 +53,8 @@ def _load_request():
 def _render(payload):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     os.environ["XDG_RUNTIME_DIR"] = "/tmp/runtime-qgis"
-    os.environ["HOME"] = "/tmp/qgis-home"
+    os.environ["XDG_CONFIG_HOME"] = "/tmp/qgis-home/config"
+    os.environ["XDG_CACHE_HOME"] = "/tmp/qgis-home/cache"
 
     for directory in (
         "/tmp/qgis-home",
@@ -81,7 +87,7 @@ def _render(payload):
         QgsVectorLayer,
         QgsVectorLayerSimpleLabeling,
     )
-    from qgis.PyQt.QtCore import QByteArray, QBuffer, QIODevice, QSize  # pylint: disable=import-error,import-outside-toplevel
+    from qgis.PyQt.QtCore import QByteArray, QBuffer, QIODevice, QSize, QMetaType  # pylint: disable=import-error,import-outside-toplevel
     from qgis.PyQt.QtGui import QColor, QImage, QPainter  # pylint: disable=import-error,import-outside-toplevel
 
     lat = _number(payload, "lat", -90, 90)
@@ -94,10 +100,20 @@ def _render(payload):
     source_url = _text(payload, "source_url", 8192, required=True)
     if not source_url.startswith(("http://", "https://")):
         raise ValueError("source_url must use http or https")
+    import tomllib
+    sources = tomllib.loads(Path("map_sources.toml").read_text(encoding="utf-8"))
+    approved = [sources.get("default", {})]
+    approved.extend(sources.get("land", {}).values())
+    approved.extend(sources.get("plz", {}).values())
+    if source_url not in {entry.get("url") for entry in approved}:
+        raise ValueError("source_url must match an operator-configured map source")
     layer_name = _text(payload, "layer_name", 1024)
     geometry_wkt = _text(payload, "geometry_wkt", 2_000_000)
     housenumber = _text(payload, "housenumber", 128)
-    output_name = Path(_text(payload, "output_name", 255, required=True)).name
+    output_name = _text(payload, "output_name", 128, required=True)
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.png", output_name):
+        raise ValueError("output_name must be a simple PNG filename")
 
     app = QgsApplication([], False)
     app.setPrefixPath("/usr", True)
@@ -135,7 +151,7 @@ def _render(payload):
         if geometry_wkt:
             vector = QgsVectorLayer("Polygon?crs=EPSG:4326", "building", "memory")
             provider = vector.dataProvider()
-            provider.addAttributes([QgsField("hn", 10)])
+            provider.addAttributes([QgsField("hn", QMetaType.Type.QString)])
             vector.updateFields()
 
             feature = QgsFeature(vector.fields())
@@ -184,12 +200,16 @@ def _render(payload):
 
         output_dir = _output_dir()
         output_dir.mkdir(parents=True, exist_ok=True)
-        combined.save(str(output_dir / output_name))
+        # Refuse pre-existing paths, including symlinks, rather than following them.
+        output_path = output_dir / output_name
         encoded = QByteArray()
         buffer = QBuffer(encoded)
         write_only = getattr(QIODevice, "WriteOnly", QIODevice.OpenModeFlag.WriteOnly)
         buffer.open(write_only)
-        combined.save(buffer, "PNG")
+        if not combined.save(buffer, "PNG"):
+            raise RuntimeError("PNG encoding failed")
+        with output_path.open("xb") as handle:
+            handle.write(bytes(encoded))
         return {
             "ok": True,
             "image_base64": base64.b64encode(bytes(encoded)).decode("ascii"),

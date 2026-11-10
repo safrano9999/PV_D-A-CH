@@ -260,7 +260,7 @@ function _appendChainItem(model) {
   div.draggable = true;
   div.innerHTML = `
     <span class="mc-badge mc-fallback">Fallback</span>
-    <span class="mc-name">${model}</span>
+    <span class="mc-name">${escapeHtml(model)}</span>
     <span class="mc-controls">
       <button class="mc-btn" onclick="moveChainItem(this, -1)" title="Hoch">▲</button>
       <button class="mc-btn" onclick="moveChainItem(this, 1)" title="Runter">▼</button>

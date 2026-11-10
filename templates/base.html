@@ -137,6 +137,14 @@
     });
   });
   </script>
+  <script>
+  // For text and quoted attributes in HTML templates. Never use for JavaScript.
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[char]);
+  }
+  </script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

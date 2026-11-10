@@ -173,12 +173,12 @@ function loadEditor(id) {
         const isTextarea = key.includes('reasoning') || (typeof v === 'string' && v.length > 80);
         if (isTextarea) {
           div.innerHTML = `
-            <label style="font-size:0.78rem;">${key}</label>
-            <textarea data-field="${key}" rows="4" style="width:100%; margin-bottom:0;">${v}</textarea>`;
+            <label style="font-size:0.78rem;">${escapeHtml(key)}</label>
+            <textarea data-field="${escapeHtml(key)}" rows="4" style="width:100%; margin-bottom:0;">${escapeHtml(v)}</textarea>`;
         } else {
           div.innerHTML = `
-            <label style="font-size:0.78rem; ${isCertainty ? 'color:var(--text-dim);' : ''}">${key}</label>
-            <input type="text" data-field="${key}" value="${v}"
+            <label style="font-size:0.78rem; ${isCertainty ? 'color:var(--text-dim);' : ''}">${escapeHtml(key)}</label>
+            <input type="text" data-field="${escapeHtml(key)}" value="${escapeHtml(v)}"
                    style="margin-bottom:0; ${isCertainty ? 'font-size:0.8rem; padding:0.3rem 0.5rem;' : ''}">`;
         }
         container.appendChild(div);

@@ -1,0 +1,5 @@
+# Internal API 9000, MCP 8000 and QGIS socket 127.0.0.1:9876 are fixed.
+PV_DACH_OVERPASS_URL=http://geo-pilot-overpass:80/api/interpreter
+PV_DACH_OSM_EXPORT_DIR=/data/exports
+PV_DACH_QGIS_OUTPUT_DIR=/data/qgis_output
+PV_DACH_OPENAI_V1_DEFAULT_LLM=luna

@@ -1,0 +1,19 @@
+#CONTAINER-NAME
+CONTAINER_NAME=pv-dach-qgis
+#container-command: image
+IMAGE=ghcr.io/safrano9999/pv-d-a-ch-fedora45:latest
+PV_DACH_API_PUBLISH_HOST=127.0.0.1
+#container-port: PV_DACH_API_PUBLISH_PORT 9000
+PV_DACH_API_PUBLISH_PORT=
+PV_DACH_MCP_PUBLISH_HOST=127.0.0.1
+#container-port: PV_DACH_MCP_PUBLISH_PORT 8000
+PV_DACH_MCP_PUBLISH_PORT=
+# Replace the host side with an absolute directory to use a bind mount.
+PV_DACH_DATA_VOLUMES=pv-dach-data:/data:Z
+PV_DACH_EXPORT_VOLUMES=pv-dach-exports:/data/exports:Z
+#repeat-group: ADDITIONAL_LINE suffix02 ADDITIONAL_LINE
+#repeat-freeform: ADDITIONAL_LINE
+ADDITIONAL_LINE=Pull=never
+ADDITIONAL_LINE_02=Network=litellm-free_default
+ADDITIONAL_LINE_03=NoNewPrivileges=true
+ADDITIONAL_LINE_04=UserNS=keep-id:uid=1000,gid=1000

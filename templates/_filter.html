@@ -76,15 +76,15 @@ function renderAddressList(prefix, data) {
   const statusLabels = {0: 'Node', 1: 'Way', 2: 'Done'};
   list.innerHTML = data.map(row => `
     <div class="address-item">
-      <input type="checkbox" class="${prefix}-cb" value="${row.id}" data-address='${JSON.stringify(row)}' checked
+      <input type="checkbox" class="${prefix}-cb" value="${escapeHtml(row.id)}" data-address='${escapeHtml(JSON.stringify(row))}' checked
              onchange="updateSelectedCount('${prefix}')">
       <div class="addr-info">
-        <span class="addr-plz">${row.plz}</span>
-        <span class="addr-street">${row.street || ''}</span>
-        <span class="addr-hn">${row.housenumber || ''}</span>
-        ${row.city ? '<br><span style="color:var(--text-dim);font-size:0.78rem;">' + row.city + '</span>' : ''}
+        <span class="addr-plz">${escapeHtml(row.plz)}</span>
+        <span class="addr-street">${escapeHtml(row.street)}</span>
+        <span class="addr-hn">${escapeHtml(row.housenumber)}</span>
+        ${row.city ? '<br><span style="color:var(--text-dim);font-size:0.78rem;">' + escapeHtml(row.city) + '</span>' : ''}
       </div>
-      <span class="status status-${row.status}">${statusLabels[row.status] || row.status}</span>
+      <span class="status status-${escapeHtml(row.status)}">${escapeHtml(statusLabels[row.status] || row.status)}</span>
     </div>
   `).join('');
   updateSelectedCount(prefix);
