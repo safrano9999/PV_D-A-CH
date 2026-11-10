@@ -64,8 +64,27 @@ class ExportTests(unittest.TestCase):
         with patch("osm_export.requests.post", return_value=Response({"elements": rows})):
             result = export.run()
         with Path(result["path"]).open(newline="") as handle:
-            self.assertEqual(list(csv.reader(handle)), [keys, list(full.values())])
-        self.assertEqual((result["columns"], result["rows"]), (keys, 1))
+            self.assertEqual(list(csv.reader(handle)), [keys + ["housenumber_appendix"], ["12", "Main", "01234", "Town", "a"]])
+        self.assertEqual((result["columns"], result["rows"]), (keys + ["housenumber_appendix"], 1))
+
+    def test_housenumber_projection(self):
+        values = ["002/4", "3", "18 B", "Block A"]
+        elements = [{"type": "node", "id": i, "tags": {"addr:housenumber": v}}
+                    for i, v in enumerate(values, 1)]
+        with patch("osm_export.requests.post", return_value=Response({"elements": elements})):
+            for clear in (0, 1):
+                result = OSMExport([0, 0, 1, 1], columns=["addr:*"], housenumber_clear=clear,
+                                   output=f"projection-{clear}.csv").run()
+                with Path(result["path"]).open(newline="") as handle:
+                    rows = list(csv.DictReader(handle))
+                if clear:
+                    self.assertEqual([(r["addr:housenumber"], r["housenumber_appendix"]) for r in rows],
+                                     [("002", "/4"), ("3", ""), ("18", "B"), ("", "Block A")])
+                else:
+                    self.assertNotIn("housenumber_appendix", result["columns"])
+                    self.assertEqual([r["addr:housenumber"] for r in rows], values)
+            result = OSMExport([0, 0, 1, 1], columns=["addr:street"], output="street.csv").run()
+            self.assertNotIn("housenumber_appendix", result["columns"])
 
     def test_empty_result_has_headers(self):
         with patch("osm_export.requests.post", return_value=Response({"elements": []})):

@@ -9,6 +9,7 @@ import csv
 import io
 import json
 import os
+from typing import Literal
 import threading
 import uuid
 from datetime import datetime
@@ -70,6 +71,7 @@ class OSMExportRequest(BaseModel):
     output: str = "addresses.csv"
     spreadsheet_safe: bool = True
     complete_columns: bool = False
+    housenumber_clear: Literal[0, 1] = 1
 
 
 @app.post("/api/osm/exports", status_code=202)

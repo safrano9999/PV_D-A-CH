@@ -50,7 +50,7 @@ def spreadsheet_cell(value):
 class OSMExport:
     """One validated export. Inputs never become code, paths, or arbitrary URLs."""
 
-    def __init__(self, bbox, columns=None, filters=None, output="addresses.csv", spreadsheet_safe=True, complete_columns=False):
+    def __init__(self, bbox, columns=None, filters=None, output="addresses.csv", spreadsheet_safe=True, complete_columns=False, housenumber_clear=1):
         if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
             raise ValueError("bbox must contain south, west, north, east")
         if any(isinstance(v, bool) for v in bbox):
@@ -83,6 +83,9 @@ class OSMExport:
             raise ValueError("output must be a simple .csv filename, without directories")
         if type(spreadsheet_safe) is not bool:
             raise ValueError("spreadsheet_safe must be boolean")
+        if type(housenumber_clear) is not int or housenumber_clear not in (0, 1):
+            raise ValueError("housenumber_clear must be 0 or 1")
+        self.housenumber_clear = housenumber_clear
         self.output = output
         self.spreadsheet_safe = spreadsheet_safe
 
@@ -153,10 +156,20 @@ class OSMExport:
                 with staged.open("w", newline="", encoding="utf-8") as handle:
                     writer = csv.writer(handle)
                     header = columns if self.complete_columns else [*IDENTITY_COLUMNS, *columns]
+                    split_number = self.housenumber_clear and "addr:housenumber" in columns
+                    if split_number:
+                        if "housenumber_appendix" in columns:
+                            raise ValueError("housenumber_appendix is a derived column; use housenumber_clear=0 to export the raw tag")
+                        number_index = columns.index("addr:housenumber")
+                        header = [*header, "housenumber_appendix"]
                     writer.writerow(header)
                     for kind, identifier, lat, lon, values in db.execute("SELECT * FROM rows ORDER BY kind,id"):
                         values = json.loads(values)
                         cells = [values.get(k, "") for k in columns]
+                        if split_number:
+                            number, appendix = re.fullmatch(r"([0-9]*)(.*)", cells[number_index].strip(), re.DOTALL).groups()
+                            cells[number_index] = number
+                            cells.append(appendix.lstrip())
                         if self.spreadsheet_safe:
                             cells = [spreadsheet_cell(v) for v in cells]
                         writer.writerow(cells if self.complete_columns else [kind, identifier, lat, lon, *cells])
@@ -173,6 +186,7 @@ def main():
     parser.add_argument("--columns", nargs="+", default=list(DEFAULT_COLUMNS))
     parser.add_argument("--filters", type=json.loads, default=None, help='JSON tag filters; "*" means tag exists')
     parser.add_argument("--output", default="addresses.csv")
+    parser.add_argument("--housenumber-clear", type=int, choices=(0, 1), default=1)
     args = parser.parse_args()
     print(json.dumps(OSMExport(**vars(args)).run()))
 

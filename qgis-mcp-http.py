@@ -2,6 +2,7 @@
 
 import hmac
 import os
+from typing import Literal
 
 import httpx
 import uvicorn
@@ -34,11 +35,13 @@ async def _api(method, path, payload=None):
 @mcp.tool()
 async def osm_export_csv(bbox: list[float], columns: list[str] | None = None,
                          filters: dict[str, str] | None = None, output: str = "addresses.csv",
-                         complete_columns: bool | None = None) -> dict:
+                         complete_columns: bool | None = None, housenumber_clear: Literal[0, 1] = 1) -> dict:
     """Start an OSM CSV export. bbox is south,west,north,east; addr:* selects all address tags.
 
-    With only bbox and output, export exactly house number, street, postcode and city;
-    each row must have all four tags. complete_columns=True applies the same rule
+    With only bbox and output, require house number, street, postcode and city.
+    Whenever addr:housenumber is exported, housenumber_clear=1 keeps its leading digits
+    and appends housenumber_appendix as the last CSV column (11a -> 11 and a,
+    2/4 -> 2 and /4). Plain numbers have a blank appendix. Set 0 for the raw OSM value. complete_columns=True applies the same rule
     to custom literal columns. Filters are ANDed; '*' means existence. CSV is written to
     PV_DACH_OSM_EXPORT_DIR, never returned inline. Poll osm_export_status(job_id).
     Ways/relations use Overpass bounding-box centers, not address-point coordinates.
@@ -46,7 +49,7 @@ async def osm_export_csv(bbox: list[float], columns: list[str] | None = None,
     if complete_columns is None:
         complete_columns = columns is None and filters is None
     return await _api("POST", "/api/osm/exports", {"bbox": bbox, "columns": columns, "filters": filters,
-                      "output": output, "complete_columns": complete_columns})
+                      "output": output, "complete_columns": complete_columns, "housenumber_clear": housenumber_clear})
 
 
 @mcp.tool()

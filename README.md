@@ -54,8 +54,14 @@ supported; callers cannot supply an arbitrary target URL.
 
 MCP tools `osm_export_csv` and `osm_export_status` use the same background worker
 as the HTTP API. Calling `osm_export_csv` with just `bbox` and `output` writes
-four columns in order: `addr:housenumber`, `addr:street`, `addr:postcode`,
-`addr:city`. Each record must contain a nonblank value in every column.
+five columns in order: `addr:housenumber`, `addr:street`, `addr:postcode`,
+`addr:city`, `housenumber_appendix`. The four source tags are required.
+For every export that includes `addr:housenumber`, `housenumber_clear=1` (default)
+keeps the leading digits and writes the remaining text to the last column.
+For example, `11a` yields `11` and `a`, and `2/4` yields `2` and `/4`.
+Plain numbers have an empty appendix. Values without leading digits go entirely
+in the appendix. Use `housenumber_clear=0` (CLI: `--housenumber-clear 0`)
+to keep the original value in a single column.
 Custom literal columns can use this projection with `complete_columns=true`.
 Use `POST /api/osm/exports` and `GET /api/osm/exports/{job_id}` for HTTP. Starting a job returns
 immediately; poll until `done` or `failed`. The CSV stays on disk and only its path,
