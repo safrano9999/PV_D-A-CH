@@ -10,6 +10,7 @@ from openai_v1 import (
 )
 
 import os
+import hashlib
 import re
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -25,10 +26,10 @@ except ModuleNotFoundError:
 # ─── Constants ───────────────────────────────────────────────────────
 
 ENV_FILE = ".env"
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_URL = get("PV_DACH_OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 CONFIG_FILE = "PV_D-A-CH.toml"
 MAP_SOURCES_FILE = "map_sources.toml"
-SQLITE_DB_FILE = Path(__file__).resolve().parent.parent / "sqlite" / "pv_dach.sqlite3"
+SQLITE_DB_FILE = Path(get("PV_DACH_SQLITE_FILE", str(Path(__file__).resolve().parent.parent / "sqlite" / "pv_dach.sqlite3")))
 DEFAULT_MODEL_ENV_KEYS = ("PV_DACH_OPENAI_V1_DEFAULT_LLM",)
 VALID_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -248,12 +249,27 @@ def load_config():
     """Lädt PV_D-A-CH.toml Konfiguration."""
     with open(CONFIG_FILE, "rb") as f:
         cfg = tomllib.load(f)
+    questions_path = Path(os.environ.get("PV_DACH_CONFIG_DIR", str(Path(__file__).resolve().parent.parent))) / "vision_questions.toml"
+    if questions_path.exists():
+        with questions_path.open("rb") as handle:
+            questions = tomllib.load(handle).get("questions", {})
+        if any(not VALID_IDENTIFIER.fullmatch(key) for key in questions):
+            raise ValueError("vision question keys must be SQL identifiers")
+        cfg.setdefault("vision", {})["questions"] = {key: spec for key, spec in questions.items() if spec.get("active", True)}
 
     default_model = get_default_model_override()
     if default_model:
         cfg.setdefault("vision", {})["model"] = default_model
 
     return cfg
+
+
+def image_filename(*parts):
+    """Stable descriptive filename; untrusted address tags cannot create paths."""
+    raw = "_".join(str(part or "") for part in parts)
+    stem = re.sub(r"[^\w.-]", "_", raw).lstrip(".")[:180] or "image"
+    digest = hashlib.sha256(raw.encode()).hexdigest()[:12]
+    return f"{stem}_{digest}.jpg"
 
 
 _map_sources_cache = None

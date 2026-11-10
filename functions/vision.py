@@ -1,6 +1,7 @@
 """Vision: prompt building, proxy analysis, roof slope correction."""
 
 import json
+import os
 from pathlib import Path
 
 import shared
@@ -14,8 +15,10 @@ def _normalize_openai_model(model):
 
 def _dump_openai_compatible_request(url, headers, payload):
     """Persist the exact outgoing HTTP request for debugging."""
+    if os.environ.get("PV_DACH_DEBUG_REQUESTS", "").lower() != "true":
+        return
     debug_dir = Path("/tmp/pv_dach_openai_v1_debug")
-    debug_dir.mkdir(parents=True, exist_ok=True)
+    debug_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     payload_json = json.dumps(payload, ensure_ascii=False)
     (debug_dir / "last_request.json").write_text(payload_json, encoding="utf-8")

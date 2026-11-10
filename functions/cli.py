@@ -1,6 +1,7 @@
 """CLI argument parsing, filter functions, PLZ expansion."""
 
 import argparse
+import re
 import shared
 
 
@@ -73,6 +74,8 @@ def parse_street_filter(street_str):
 
 def parse_housenumbers_filter(hn_str):
     """Parst Housenumber-Filter: '1-3, 6' -> SQL WHERE clause parts."""
+    if len(hn_str) > 4096:
+        raise ValueError("house-number filter is too long")
     parts = [p.strip() for p in hn_str.split(",")]
     clauses = []
     params = {}
@@ -82,6 +85,8 @@ def parse_housenumbers_filter(hn_str):
         if "-" in part:
             lo, hi = part.split("-", 1)
             lo, hi = int(lo.strip()), int(hi.strip())
+            if lo < 0 or hi < lo or hi - lo + idx > 1000:
+                raise ValueError("house-number range must contain at most 1000 values")
             for num in range(lo, hi + 1):
                 params[f"hn_{idx}"] = f"^{num}([^0-9]|$)"
                 if shared.db_backend_name() == "postgresql":
@@ -90,7 +95,7 @@ def parse_housenumbers_filter(hn_str):
                     clauses.append(f"housenumber REGEXP :hn_{idx}")
                 idx += 1
         else:
-            params[f"hn_{idx}"] = f"^{part.strip()}([^0-9]|$)"
+            params[f"hn_{idx}"] = f"^{re.escape(part.strip())}([^0-9]|$)"
             if shared.db_backend_name() == "postgresql":
                 clauses.append(f"housenumber ~ :hn_{idx}")
             else:

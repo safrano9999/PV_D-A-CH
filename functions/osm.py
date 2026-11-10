@@ -23,7 +23,14 @@ def parse_osm_extra_tags(config):
     if not raw:
         return []
     tags = [t.strip() for t in raw.split(",") if t.strip()]
-    return [(tag, tag.replace(":", "_")) for tag in tags]
+    result = []
+    for tag in tags:
+        column = tag.replace(":", "_")
+        if not shared.VALID_IDENTIFIER.fullmatch(column):
+            raise ValueError(f"OSM tag cannot be used as a database column: {tag!r}")
+        if (tag, column) not in result:
+            result.append((tag, column))
+    return result
 
 
 def _clean_country(country):

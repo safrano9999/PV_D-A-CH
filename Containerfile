@@ -1,4 +1,4 @@
-FROM docker.io/qgis/qgis:latest
+FROM docker.io/qgis/qgis:4.2.3-resolute
 
 ENV PYTHONUNBUFFERED=1 \
     PV_DACH_QGIS_OUTPUT_DIR=/data/qgis_output

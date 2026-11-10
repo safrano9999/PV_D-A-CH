@@ -1,0 +1,16 @@
+.git
+.env*
+*.env
+config.conf
+container.conf
+*.container
+docker-compose.yml
+sqlite
+output
+qgis_output
+__pycache__
+**/__pycache__
+*.log
+*.csv
+.venv
+venv

@@ -4,6 +4,11 @@ name: PV_D-A-CH container image
 on:
   workflow_dispatch:
     inputs:
+      variant:
+        description: "Image variant"
+        type: choice
+        options: [fedora45, ubuntu]
+        default: fedora45
       image_tag:
         description: "Container image tag to publish. Empty uses YYYY.M.D."
         required: false
@@ -20,6 +25,7 @@ concurrency:
 
 jobs:
   build-and-push:
+    if: inputs.variant != 'fedora45'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -93,3 +99,73 @@ jobs:
             "$package_url" \
             | jq -e '.name == "pv-d-a-ch" and .visibility == "private"' \
               >/dev/null
+
+  fedora45:
+    if: inputs.variant == 'fedora45'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_NAME: ghcr.io/safrano9999/pv-d-a-ch-fedora45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Browser and dependency audit tooling
+        run: |
+          python -m pip install playwright pip-audit
+          python -m playwright install --with-deps chromium
+      - uses: docker/setup-buildx-action@v3
+      - name: Build native ARM64 candidate
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Containerfile.fedora45
+          platforms: linux/arm64
+          load: true
+          push: false
+          tags: pv-dach-candidate:check
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=pv-dach-fedora45-arm64
+          cache-to: type=gha,mode=max,scope=pv-dach-fedora45-arm64
+      - name: Unit, QGIS, MCP, browser, export and restart acceptance
+        run: bash tests/container_check.sh pv-dach-candidate:check
+      - name: Audit Python packages installed in the application environment
+        run: |
+          docker run --rm --pull never --entrypoint /opt/pv-dach-venv/bin/pip pv-dach-candidate:check list --local --format freeze > audit-requirements.txt
+          python -m pip_audit -r audit-requirements.txt --no-deps --disable-pip --format json --output dependency-audit.json
+      - name: Log in to GHCR after acceptance
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the tested candidate
+        env:
+          REQUESTED_TAG: ${{ inputs.image_tag }}
+          PUSH_LATEST: ${{ inputs.push_latest }}
+        run: |
+          set -euo pipefail
+          version="${REQUESTED_TAG:-$(date +%Y.%-m.%-d)-${GITHUB_RUN_NUMBER}}"
+          [[ "$version" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || exit 2
+          docker tag pv-dach-candidate:check "${IMAGE_NAME}:${version}"
+          docker push "${IMAGE_NAME}:${version}"
+          if [[ "$PUSH_LATEST" == true ]]; then
+            docker tag pv-dach-candidate:check "${IMAGE_NAME}:latest"
+            docker push "${IMAGE_NAME}:latest"
+          fi
+      - name: Keep verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fedora45-verification
+          path: |
+            container.log
+            resolved-packages.txt
+            audit-requirements.txt
+            dependency-audit.json

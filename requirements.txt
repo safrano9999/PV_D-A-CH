@@ -10,3 +10,5 @@ python-dotenv
 OWSLib
 Pillow
 tomli; python_version < "3.11"
+tomlkit>=0.13,<1
+ijson>=3.3,<4

@@ -32,7 +32,7 @@ try:
 except ModuleNotFoundError:
     import tomli as tomllib
 
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_URL = os.environ.get("PV_DACH_OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 SCRIPT_DIR = Path(__file__).parent
 CACHE_DIR = SCRIPT_DIR / "examples" / "_calibration_cache"
 OUTPUT_DIR = SCRIPT_DIR / "examples"

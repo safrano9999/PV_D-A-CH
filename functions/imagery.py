@@ -587,157 +587,21 @@ def fetch_image_qgis(lat, lon, source_cfg, imagery_cfg, output_path, geometry_wk
                 "source_type": src_type,
                 "geometry_wkt": geom_wkt,
                 "housenumber": hn,
-                "output_name": output_path,
+                "output_name": Path(output_path).stem + ".png",
             },
         )
 
-    script = f"""
-import os, sys, pathlib
-
-os.environ["QT_QPA_PLATFORM"] = "offscreen"
-os.environ["XDG_RUNTIME_DIR"] = "/tmp/runtime-qgis"
-os.environ["HOME"] = "/tmp/qgis-home"
-
-for d in ["/tmp/qgis-home", "/tmp/qgis-home/.local/share/profiles/default", "/tmp/qgis-home/.local/share/profiles/default/fonts", "/tmp/oauth2-cache"]:
-    pathlib.Path(d).mkdir(parents=True, exist_ok=True)
-pathlib.Path("/tmp/runtime-qgis").mkdir(mode=0o700, parents=True, exist_ok=True)
-os.chmod("/tmp/runtime-qgis", 0o700)
-
-sys.path.insert(0, "/usr/share/qgis/python")
-sys.path.insert(0, "/usr/share/qgis/python/plugins")
-
-from qgis.core import *
-import base64
-try:
-    from qgis.PyQt.QtCore import QByteArray, QBuffer, QIODevice, QSize, Qt
-    from qgis.PyQt.QtGui import QColor, QFont, QImage, QPainter
-except ImportError:
-    from PyQt5.QtCore import QByteArray, QBuffer, QIODevice, QSize, Qt
-    from PyQt5.QtGui import QColor, QFont, QImage, QPainter
-
-app = QgsApplication([], False)
-app.setPrefixPath("/usr", True)
-app.initQgis()
-
-lat, lon = {lat}, {lon}
-radius = {radius}
-size = {size}
-geom_wkt = "{geom_wkt}"
-housenumber = "{hn}"
-
-radius_deg = radius / 111320.0
-xmin, ymin = lon - radius_deg, lat - radius_deg
-xmax, ymax = lon + radius_deg, lat + radius_deg
-extent = QgsRectangle(xmin, ymin, xmax, ymax)
-
-if "{src_type}" == "wms":
-    uri = "url={url}&layers={layer_name}&styles=&format=image/jpeg&crs=EPSG:4326&IgnoreGetMapUrl=1"
-    sat = QgsRasterLayer(uri, "sat", "wms")
-else:
-    uri = "type=xyz&url={url}"
-    sat = QgsRasterLayer(uri, "sat", "wms")
-
-if not sat.isValid():
-    print(f"FEHLER: Layer ungueltig. URI: {{uri}}", file=sys.stderr)
-    sys.exit(1)
-
-# ─── Render 1: Clean (rechts) ───
-settings = QgsMapSettings()
-settings.setLayers([sat])
-settings.setExtent(extent)
-settings.setOutputSize(QSize(size, size))
-render = QgsMapRendererParallelJob(settings)
-render.start()
-render.waitForFinished()
-img_clean = render.renderedImage()
-
-# ─── Render 2: Mit Overlay (links) ───
-layers = [sat]
-
-if geom_wkt:
-    vl = QgsVectorLayer("Polygon?crs=EPSG:4326", "building", "memory")
-    pr = vl.dataProvider()
-    pr.addAttributes([QgsField("hn", 10)])  # 10 = QVariant.String
-    vl.updateFields()
-
-    feat = QgsFeature(vl.fields())
-    feat.setGeometry(QgsGeometry.fromWkt(geom_wkt))
-    feat.setAttribute("hn", housenumber)
-    pr.addFeatures([feat])
-    vl.updateExtents()
-
-    # Styling: rote Umrandung, 20% opacity Füllung
-    symbol = QgsFillSymbol.createSimple({{}})
-    symbol.setColor(QColor(255, 0, 0, 51))  # 20% opacity
-    symbol.symbolLayer(0).setStrokeColor(QColor(255, 0, 0, 255))
-    symbol.symbolLayer(0).setStrokeWidth(1.5)
-    vl.setRenderer(QgsSingleSymbolRenderer(symbol))
-
-    # Label mit Hausnummer
-    label_settings = QgsPalLayerSettings()
-    label_settings.fieldName = "hn"
-    text_format = QgsTextFormat()
-    text_format.setSize(12)
-    text_format.setColor(QColor(255, 255, 255))
-    buf = QgsTextBufferSettings()
-    buf.setEnabled(True)
-    buf.setSize(1.5)
-    buf.setColor(QColor(0, 0, 0))
-    text_format.setBuffer(buf)
-    label_settings.setFormat(text_format)
-    labeling = QgsVectorLayerSimpleLabeling(label_settings)
-    vl.setLabeling(labeling)
-    vl.setLabelsEnabled(True)
-
-    QgsProject.instance().addMapLayer(vl, False)
-    layers = [vl, sat]
-
-settings2 = QgsMapSettings()
-settings2.setLayers(layers)
-settings2.setExtent(extent)
-settings2.setOutputSize(QSize(size, size))
-render2 = QgsMapRendererParallelJob(settings2)
-render2.start()
-render2.waitForFinished()
-img_overlay = render2.renderedImage()
-
-# ─── Zusammenkleben: Overlay links, Clean rechts ───
-image_format = getattr(QImage, "Format_RGB32", QImage.Format.Format_RGB32)
-combined = QImage(size * 2, size, image_format)
-painter = QPainter(combined)
-painter.drawImage(0, 0, img_overlay)
-painter.drawImage(size, 0, img_clean)
-painter.end()
-
-pathlib.Path("/data/qgis_output").mkdir(parents=True, exist_ok=True)
-combined.save("/data/qgis_output/{output_path}")
-payload = QByteArray()
-buffer = QBuffer(payload)
-write_only = getattr(QIODevice, "WriteOnly", QIODevice.OpenModeFlag.WriteOnly)
-buffer.open(write_only)
-combined.save(buffer, "PNG")
-print("PV_QGIS_IMAGE_BASE64:" + base64.b64encode(bytes(payload)).decode("ascii"))
-print(f"OK: /data/qgis_output/{output_path}")
-app.exitQgis()
-"""
-    result = _run_qgis_script(script)
-    if shared.VERBOSE:
-        if result.stdout.strip():
-            print(f"  [VERBOSE] QGIS stdout: {result.stdout.strip()}")
-        if result.stderr.strip():
-            for line in result.stderr.strip().splitlines()[:10]:
-                print(f"  [VERBOSE] QGIS stderr: {line}")
-    if result.returncode != 0:
-        raise RuntimeError(f"QGIS Fehler: {result.stderr}")
-
-    for line in result.stdout.splitlines():
-        if line.startswith("PV_QGIS_IMAGE_BASE64:"):
-            payload = line.split(":", 1)[1].strip()
-            return Image.open(io.BytesIO(base64.b64decode(payload)))
-
-    local_path = Path("qgis_output") / output_path
-    return Image.open(local_path)
-
+    payload = {"lat": lat, "lon": lon, "radius": radius, "size": size,
+               "source_url": url, "layer_name": layer_name or "", "source_type": src_type,
+               "geometry_wkt": geom_wkt, "housenumber": hn,
+               "output_name": Path(output_path).stem + ".png"}
+    runner = Path(__file__).resolve().parent.parent / "qgis-webhook-runner.py"
+    result = subprocess.run(["python3", str(runner), "--stdin"], input=json.dumps(payload),
+                            capture_output=True, text=True, timeout=150)
+    if result.returncode:
+        raise RuntimeError("QGIS render failed: " + result.stderr[:1000])
+    response = json.loads(result.stdout)
+    return Image.open(io.BytesIO(base64.b64decode(response["image_base64"])))
 
 def _fetch_image_qgis_webhook(base_url, payload):
     """Render through the optional QGIS container webhook."""
@@ -775,45 +639,6 @@ def _fetch_image_qgis_webhook(base_url, payload):
     image = Image.open(io.BytesIO(base64.b64decode(result["image_base64"])))
     image.load()
     return image
-
-
-def _run_qgis_script(script):
-    """Run embedded PyQGIS script locally, via podman, or via docker."""
-    commands = [
-        (["python3", "-c", script], None),
-        (["podman", "exec", "qgis", "python3", "-c", script], None),
-        (["docker", "exec", "qgis", "python3", "-c", script], None),
-    ]
-
-    last_result = None
-    last_error = None
-
-    for cmd, stdin in commands:
-        try:
-            result = subprocess.run(
-                cmd,
-                input=stdin,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            if result.returncode == 0:
-                if shared.VERBOSE:
-                    print(f"  [VERBOSE] QGIS-Runner OK: {' '.join(cmd[:3])}")
-                return result
-            last_result = result
-            if shared.VERBOSE:
-                stderr = result.stderr.strip().splitlines()[:5]
-                preview = " | ".join(stderr) if stderr else "ohne stderr"
-                print(f"  [VERBOSE] QGIS-Runner fehlgeschlagen: {' '.join(cmd[:3])} → {preview}")
-        except FileNotFoundError as e:
-            last_error = e
-            if shared.VERBOSE:
-                print(f"  [VERBOSE] QGIS-Runner nicht gefunden: {' '.join(cmd[:2])}")
-
-    if last_result is not None:
-        return last_result
-    raise RuntimeError(f"Kein QGIS-Runner verfügbar: {last_error}")
 
 
 def _stamp_number(image, number):
@@ -1166,9 +991,7 @@ def save_datasheet(image, plz, street, housenumber, osm_context, vision_result, 
             y += line_height
 
     # ─── Speichern ───
-    safe_street = street.replace(" ", "_").replace("/", "_")
-    safe_hn = housenumber.replace("/", "_")
-    filename = f"{plz}_{safe_street}_{safe_hn}.jpg"
+    filename = shared.image_filename(plz, street, housenumber)
 
     out_dir = Path("output")
     out_dir.mkdir(exist_ok=True)

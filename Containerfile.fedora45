@@ -1,0 +1,44 @@
+FROM quay.io/fedora/fedora:45
+
+ARG QGIS_MCP_REV=dae432367fcb2873a151b94c4faaadef2033cf9f
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/opt/qgis-mcp:/usr/share/qgis/python:/usr/share/qgis/python/plugins \
+    PV_DACH_OSM_EXPORT_DIR=/data/exports \
+    PV_DACH_QGIS_OUTPUT_DIR=/data/qgis_output \
+    PV_DACH_DB_BACKEND=sqlite \
+    PV_DACH_SQLITE_FILE=/data/app/pv_dach.sqlite3
+
+RUN dnf -y --setopt=install_weak_deps=False install \
+      qgis-4.2.3 python3-qgis-4.2.3 python3-pip python3-virtualenv \
+      xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers \
+      dejavu-sans-fonts ca-certificates curl tini shadow-utils \
+    && dnf clean all \
+    && python3 -m venv --system-site-packages /opt/pv-dach-venv \
+    && useradd --uid 1000 --create-home qgis
+
+WORKDIR /opt/safrano9999/PV_D-A-CH
+COPY requirements.txt /tmp/requirements.txt
+RUN /opt/pv-dach-venv/bin/python -m pip install --no-cache-dir --upgrade 'pip>=26.2' \
+    && /opt/pv-dach-venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt 'mcp[cli]>=1.20,<2' \
+    && curl -fsSL "https://github.com/nkarasiak/qgis-mcp/archive/${QGIS_MCP_REV}.tar.gz" -o /tmp/qgis-mcp.tar.gz \
+    && mkdir -p /tmp/qgis-mcp /opt/qgis-mcp \
+    && tar -xzf /tmp/qgis-mcp.tar.gz --strip-components=1 -C /tmp/qgis-mcp \
+    && /opt/pv-dach-venv/bin/pip install --no-cache-dir /tmp/qgis-mcp \
+    && cp -a /tmp/qgis-mcp/qgis_mcp_plugin /opt/qgis-mcp/ \
+    && cp /tmp/qgis-mcp/LICENSE /opt/qgis-mcp/LICENSE \
+    && rm -rf /tmp/qgis-mcp /tmp/qgis-mcp.tar.gz /tmp/requirements.txt
+
+COPY webui.py python_header.py qgis-webhook-runner.py qgis-mcp-startup.py qgis-mcp-http.py container-fedora-start.py ./
+COPY functions ./functions
+COPY static ./static
+COPY templates ./templates
+COPY PV_D-A-CH.toml vision_questions.toml map_sources.toml calibration.toml references.toml ./
+COPY calibration ./calibration
+COPY references ./references
+COPY fedora45-ai-pv-dach.config.conf_example ./config.conf_example
+COPY fedora45-ai-pv-dach.env_example ./env.example
+RUN mkdir -p /data/app /data/exports /data/qgis_output /data/qgis-profiles ./sqlite \
+    && chown -R 1000:1000 /data
+USER 1000:1000
+EXPOSE 9000 8000
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/pv-dach-venv/bin/python", "/opt/safrano9999/PV_D-A-CH/container-fedora-start.py"]

@@ -8,12 +8,14 @@ import asyncio
 import csv
 import io
 import json
+import os
 import threading
 import uuid
 from datetime import datetime
 
 import uvicorn
-from fastapi import FastAPI, Request, Query
+from fastapi import FastAPI, Request, Query, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -23,12 +25,16 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, select_autoescape
 from PIL import Image  # noqa: F401
 from sqlalchemy import MetaData, text
 
 import core
 import shared
+from export_jobs import ExportJobs
+from osm_export import spreadsheet_cell
+from settings_store import save_defaults, question_document
+from web_security import WebSecurity
 from db import (
     _quote_ident,
     build_table,
@@ -44,9 +50,45 @@ from db import (
 # ─── App setup ────────────────────────────────────────────────────────
 
 app = FastAPI()
+app.add_middleware(WebSecurity)
+export_jobs = ExportJobs()
+if os.environ.get("PV_DACH_RENDER_API") == "true":
+    from render_api import router as render_router
+    app.include_router(render_router)
+
+
+@app.exception_handler(ValueError)
+async def invalid_value(request, error):
+    return JSONResponse({"error": str(error)}, status_code=400)
+
+
+class OSMExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    bbox: list[float] = Field(min_length=4, max_length=4)
+    columns: list[str] | None = None
+    filters: dict[str, str] | None = None
+    output: str = "addresses.csv"
+    spreadsheet_safe: bool = True
+
+
+@app.post("/api/osm/exports", status_code=202)
+def start_osm_export(parameters: OSMExportRequest):
+    try:
+        return export_jobs.start(**parameters.model_dump())
+    except RuntimeError as error:
+        raise HTTPException(409, str(error)) from error
+
+
+@app.get("/api/osm/exports/{job_id}")
+def osm_export_status(job_id: str):
+    try:
+        return export_jobs.status(job_id)
+    except FileNotFoundError as error:
+        raise HTTPException(404, "export job not found") from error
+
 
 BASE_DIR = Path(__file__).resolve().parent
-_jinja = Environment(loader=FileSystemLoader(str(BASE_DIR / "templates")))
+_jinja = Environment(loader=FileSystemLoader(str(BASE_DIR / "templates")), autoescape=select_autoescape())
 
 _static_dir = BASE_DIR / "static"
 if _static_dir.is_dir():
@@ -183,7 +225,7 @@ def page_vision():
     with engine.connect() as conn:
         result = conn.execute(text(
             "SELECT id, plz, street, housenumber, city, "
-            "CASE WHEN sat_image_blob IS NOT NULL AND OCTET_LENGTH(sat_image_blob) > 0 THEN TRUE ELSE FALSE END as has_blob "
+            "CASE WHEN sat_image_blob IS NOT NULL AND LENGTH(sat_image_blob) > 0 THEN TRUE ELSE FALSE END as has_blob "
             f"FROM {PV_TABLE} WHERE is_reference IS TRUE ORDER BY plz, street"
         ))
         for row in result.fetchall():
@@ -308,26 +350,28 @@ def api_export(request: Request, ids: str = ""):
 
     exclude = set(config.get("export", {}).get("exclude_columns", ["id", "sat_image_blob"]))
 
-    with engine.connect() as conn:
-        result = conn.execute(text(f"SELECT * FROM {PV_TABLE} WHERE {where}"), bind)
-        keys = list(result.keys())
-        rows = result.fetchall()
-
-    col_indices = [i for i, c in enumerate(keys) if c not in exclude]
-    out_columns = [keys[i] for i in col_indices]
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(out_columns)
-    for row in rows:
-        writer.writerow([row[i] for i in col_indices])
+    def stream():
+        with engine.connect().execution_options(stream_results=True) as conn:
+            # Select only export columns, so image blobs never enter the export buffer.
+            columns = sorted(get_column_names(conn) - exclude)
+            selected = ", ".join(_quote_ident(conn, name) for name in columns)
+            if not selected:
+                return
+            result = conn.execute(text(f"SELECT {selected} FROM {PV_TABLE} WHERE {where}"), bind)
+            output = io.StringIO()
+            writer = csv.writer(output)
+            writer.writerow(columns)
+            yield output.getvalue()
+            for row in result:
+                output.seek(0)
+                output.truncate()
+                writer.writerow([spreadsheet_cell(v) for v in row])
+                yield output.getvalue()
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return Response(
-        output.getvalue(),
-        media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=export_{timestamp}.csv"},
-    )
+    return StreamingResponse(stream(), media_type="text/csv", headers={
+        "Content-Disposition": f"attachment; filename=export_{timestamp}.csv"
+    })
 
 
 # ─── API: Address Editor (CRM) ───────────────────────────────────────
@@ -392,40 +436,21 @@ async def api_osm_run(request: Request):
         plz_sleep = 0
 
     def stream():
-        import sys as _sys
-        import time as _time
-        from io import StringIO
-
-        old_stdout = _sys.stdout
-        _sys.stdout = buf = StringIO()
-
-        try:
-            from osm import osm_import
-            ensure_database(engine, config)
-
-            if not plz_items:
-                yield "Fehler: keine PLZ angegeben\n"
-                return
-
-            for idx, plz_single in enumerate(plz_items):
-                yield f"Import PLZ {plz_single} ({country})...\n"
-                try:
-                    osm_import(engine, plz_single, country, config)
-                    buf.seek(0)
-                    output = buf.read()
-                    if output:
-                        yield output
-                    buf.truncate(0)
-                    buf.seek(0)
-                except Exception as e:
-                    yield f"Fehler bei {plz_single}: {e}\n"
-                if plz_sleep and idx < len(plz_items) - 1:
-                    yield f"Warte {plz_sleep}s...\n"
-                    _time.sleep(plz_sleep)
-
-            yield "\nImport abgeschlossen.\n"
-        finally:
-            _sys.stdout = old_stdout
+        import time
+        from osm import osm_import
+        if not plz_items or len(plz_items) > 100:
+            yield "Provide 1–100 postcodes.\n"
+            return
+        for idx, plz_single in enumerate(plz_items):
+            yield f"Import {plz_single} ({country})...\n"
+            try:
+                osm_import(engine, plz_single, country, config)
+                yield f"Completed {plz_single}.\n"
+            except Exception as error:
+                yield f"Failed {plz_single}: {error}\n"
+            if plz_sleep and idx < len(plz_items) - 1:
+                time.sleep(min(plz_sleep, 300))
+        yield "Import finished.\n"
 
     return StreamingResponse(stream(), media_type="text/plain")
 
@@ -440,9 +465,12 @@ def api_osm_add_tag():
 
 @app.post("/api/vision/questions")
 async def api_save_questions(request: Request):
+    global config
     data = await request.json()
     questions = data.get("questions", [])
     core.save_vision_questions(questions)
+    config = shared.load_config()
+    await asyncio.to_thread(ensure_vision_columns, engine, config)
     return {"status": "ok", "count": len(questions)}
 
 
@@ -455,143 +483,15 @@ async def api_save_defaults(request: Request):
     data = await request.json()
 
     def _do_save():
-        import re
-
         global config
-
-        toml_path = Path(shared.CONFIG_FILE)
-        changes = []
-
-        toml_text = toml_path.read_text(encoding="utf-8")
-
-        def _set(key, value, section=None):
-            nonlocal toml_text
-            if isinstance(value, bool):
-                val_str = "true" if value else "false"
-            elif isinstance(value, (int, float)):
-                val_str = str(value)
-            elif isinstance(value, str):
-                val_str = f'"{value}"'
-            else:
-                changes.append(f"  SKIP {key} (type={type(value).__name__})")
-                return
-            pattern = re.compile(rf'^(\s*{re.escape(key)}\s*=\s*).*$', re.MULTILINE)
-            if pattern.search(toml_text):
-                toml_text = pattern.sub(rf'\g<1>{val_str}', toml_text)
-                changes.append(f"  {key} = {val_str}")
-            else:
-                line = f"{key} = {val_str}\n"
-                if section:
-                    section_pattern = re.compile(
-                        rf'(^\[{re.escape(section)}\]\n)(.*?)(?=^\[|\Z)',
-                        re.MULTILINE | re.DOTALL,
-                    )
-                    match = section_pattern.search(toml_text)
-                    if match:
-                        body = match.group(2)
-                        if body and not body.endswith("\n"):
-                            body += "\n"
-                        new_body = body + line
-                        toml_text = (
-                            toml_text[:match.start()]
-                            + match.group(1)
-                            + new_body
-                            + toml_text[match.end():]
-                        )
-                        changes.append(f"  ADD [{section}] {key} = {val_str}")
-                        return
-                toml_text += ("\n" if not toml_text.endswith("\n") else "") + line
-                changes.append(f"  ADD {key} = {val_str}")
-
-        def _set_list(key, values, section=None):
-            nonlocal toml_text
-
-            if not isinstance(values, list):
-                changes.append(f"  SKIP {key} (type={type(values).__name__})")
-                return
-
-            val_str = "[" + ", ".join(json.dumps(str(v)) for v in values) + "]"
-            pattern = re.compile(rf'^(\s*{re.escape(key)}\s*=\s*).*$', re.MULTILINE)
-            if pattern.search(toml_text):
-                toml_text = pattern.sub(rf'\g<1>{val_str}', toml_text)
-                changes.append(f"  {key} = {val_str}")
-                return
-
-            line = f"{key} = {val_str}\n"
-            if section:
-                section_pattern = re.compile(
-                    rf'(^\[{re.escape(section)}\]\n)(.*?)(?=^\[|\Z)',
-                    re.MULTILINE | re.DOTALL,
-                )
-                match = section_pattern.search(toml_text)
-                if match:
-                    body = match.group(2)
-                    if body and not body.endswith("\n"):
-                        body += "\n"
-                    new_body = body + line
-                    toml_text = (
-                        toml_text[:match.start()]
-                        + match.group(1)
-                        + new_body
-                        + toml_text[match.end():]
-                    )
-                    changes.append(f"  ADD [{section}] {key} = {val_str}")
-                    return
-
-            toml_text += ("\n" if not toml_text.endswith("\n") else "") + line
-            changes.append(f"  ADD {key} = {val_str}")
-
-        # Top-level
-        if "limit" in data:
-            _set("limit", int(data["limit"]))
-        if "plz_sleep" in data:
-            _set("plz_sleep", int(data["plz_sleep"]))
-        for k in ("rescan", "auto", "do_imagery", "do_vision"):
-            if k in data:
-                _set(k, bool(data[k]))
-        if "sleep" in data:
-            _set("sleep", int(data["sleep"]))
-
-        # [imagery]
-        img = data.get("imagery", {})
-        for k in ("overlay", "plain", "crop", "calibration", "savepic"):
-            if k in img:
-                _set(k, bool(img[k]), section="imagery")
-        for k in ("overlay_crop", "plain_crop"):
-            if k in img:
-                _set(k, bool(img[k]), section="imagery")
-        for k in ("zoom", "edge", "image_size"):
-            if k in img:
-                _set(k, int(img[k]), section="imagery")
-
-        # [vision]
-        vis = data.get("vision", {})
-        if "model" in vis:
-            _set("model", str(vis["model"]), section="vision")
-        if "store_image_blob" in vis:
-            _set("store_image_blob", bool(vis["store_image_blob"]), section="vision")
-        for k in ("max_retries", "request_timeout", "batch_size"):
-            if k in vis:
-                _set(k, int(vis[k]), section="vision")
-
-        if "fallback_models" in vis:
-            _set_list("fallback_models", vis["fallback_models"], section="vision")
-
-        toml_path.write_text(toml_text, encoding="utf-8")
-
-        # Save vision questions if included
-        questions = data.get("questions")
-        if questions and isinstance(questions, list):
-            core.save_vision_questions(questions)
-            changes.append(f"  questions: {len(questions)} Fragen gespeichert")
-
-        # Reload config globally
+        if "questions" in data:
+            question_document(data["questions"])
+        changes = save_defaults(shared.CONFIG_FILE, data)
+        if "questions" in data:
+            core.save_vision_questions(data["questions"])
         config = shared.load_config()
-
-        print(f"[SAVE_DEFAULTS] Received: {json.dumps(data, default=str)}")
-        print(f"[SAVE_DEFAULTS] Changes:\n" + "\n".join(changes))
-
-        return {"status": "ok", "file": str(toml_path), "changes": changes}
+        ensure_vision_columns(engine, config)
+        return {"status": "ok", "file": str(shared.CONFIG_FILE), "changes": changes}
 
     return await asyncio.to_thread(_do_save)
 
@@ -605,7 +505,18 @@ async def api_generate_run(request: Request):
     ids = data.get("ids", [])
     options = data.get("options", {})
 
-    job_id = str(uuid.uuid4())[:8]
+    if not isinstance(ids, list) or not 1 <= len(ids) <= 5000 or any(type(i) is not int or i < 1 for i in ids):
+        raise ValueError("ids must contain 1–5000 positive integer IDs")
+    if not isinstance(options, dict):
+        raise ValueError("options must be an object")
+    sleep = options.get("sleep", 0)
+    if type(sleep) not in (int, float) or not 0 <= sleep <= 3600:
+        raise ValueError("sleep must be between 0 and 3600 seconds")
+    if any(job["status"] == "running" for job in jobs.values()):
+        raise HTTPException(409, "a generation job is already running")
+    while len(jobs) >= 32:
+        del jobs[next(iter(jobs))]
+    job_id = uuid.uuid4().hex
     jobs[job_id] = {
         "status": "running",
         "log": "",
@@ -682,6 +593,7 @@ def api_generate_stop():
     for job in jobs.values():
         if job["status"] == "running":
             job["stop"] = True
+            job["review_event"].set()
     return {"status": "stopped"}
 
 

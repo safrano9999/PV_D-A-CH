@@ -31,7 +31,7 @@ def main():
         return 0
 
     token = get("PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN")
-    if not token:
+    if len(token) < 32 or token.startswith("example"):
         raise RuntimeError("PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN is required")
     port = get_port("PV_DACH_QGIS_WEBHOOK_SERVER_PORT", 9000)
     os.environ["PV_DACH_QGIS_RUNNER"] = str(ROOT / "qgis-webhook-runner.py")
