@@ -17,6 +17,8 @@ from pathlib import Path
 import sys
 
 root, name = Path(sys.argv[1]), sys.argv[2]
+if any(ord(char) < 32 for char in str(root)):
+    raise SystemExit("The project path must not contain control characters")
 python = next((root / directory / "bin/python" for directory in (".venv", "venv")
                if (root / directory / "bin/python").exists()), Path("/usr/bin/python3"))
 def quoted(value):
@@ -30,9 +32,9 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory={quoted(root)}
-EnvironmentFile={quoted(root / (name + '_config.conf'))}
-EnvironmentFile={quoted(root / (name + '.env'))}
+WorkingDirectory={str(root).replace('%', '%%')}
+EnvironmentFile={str(root / (name + '_config.conf')).replace('%', '%%')}
+EnvironmentFile={str(root / (name + '.env')).replace('%', '%%')}
 ExecStartPre=/usr/bin/mkdir -p %h/.local/share/{name}/exports %h/.local/share/{name}/qgis_output
 ExecStart=/usr/bin/env PV_DACH_SQLITE_FILE=%h/.local/share/{name}/pv_dach.sqlite3 PV_DACH_OSM_EXPORT_DIR=%h/.local/share/{name}/exports PV_DACH_QGIS_OUTPUT_DIR=%h/.local/share/{name}/qgis_output {quoted(python).replace('$', '$$')} -m uvicorn webui:app --host 127.0.0.1 --port 9000 --workers 1
 Restart=on-failure

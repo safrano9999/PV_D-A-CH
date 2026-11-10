@@ -18,6 +18,9 @@ EXAMPLE_PATTERNS = (
     "config*example",
     "container*example",
     "config*.container",
+    "fedora[0-9]*-ai-*.env_example",
+    "fedora[0-9]*-ai-*.config.conf_example",
+    "fedora[0-9]*-ai-*.container_example",
 )
 
 
