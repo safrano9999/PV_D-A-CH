@@ -14,7 +14,7 @@ docker run -d --pull never --name "$name" \
   -p 127.0.0.1:9000:9000 -v "$PWD/tests:/tests:ro" "$image"
 ready() {
   for attempt in $(seq 1 180); do
-    if curl -fsS -H "Authorization: Bearer $PV_DACH_API_TOKEN" http://127.0.0.1:9000/api/stats >/dev/null; then return; fi
+    if curl --max-time 5 -fsS -H "Authorization: Bearer $PV_DACH_API_TOKEN" http://127.0.0.1:9000/api/stats >/dev/null; then return; fi
     if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then docker logs "$name"; return 1; fi
     sleep 1
   done
@@ -22,10 +22,10 @@ ready() {
   return 1
 }
 ready
-docker exec -w /data/app "$name" /opt/pv-dach-venv/bin/python /tests/runtime_check.py
-python tests/browser_check.py
+timeout 300 docker exec -w /data/app "$name" /opt/pv-dach-venv/bin/python /tests/runtime_check.py
+timeout 120 python tests/browser_check.py
 docker restart "$name"
 ready
-docker exec -w /data/app "$name" /opt/pv-dach-venv/bin/python /tests/runtime_check.py
+timeout 300 docker exec -w /data/app "$name" /opt/pv-dach-venv/bin/python /tests/runtime_check.py
 docker exec "$name" rpm -q qgis python3-qgis
 docker exec "$name" /opt/pv-dach-venv/bin/pip freeze > resolved-packages.txt

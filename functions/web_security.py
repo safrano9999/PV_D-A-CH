@@ -15,7 +15,7 @@ class WebSecurity:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        headers = {k.lower(): v.decode("latin1") for k, v in scope["headers"]}
+        headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope["headers"]}
         token = os.environ.get("PV_DACH_API_TOKEN", "").strip()
         supplied = headers.get("authorization", "")
         credential = supplied[7:] if supplied.lower().startswith("bearer ") else ""
