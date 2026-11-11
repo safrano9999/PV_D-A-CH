@@ -28,7 +28,13 @@ RUN /opt/pv-dach-venv/bin/python -m pip install --no-cache-dir --upgrade 'pip>=2
     && cp /tmp/qgis-mcp/LICENSE /opt/qgis-mcp/LICENSE \
     && rm -rf /tmp/qgis-mcp /tmp/qgis-mcp.tar.gz /tmp/requirements.txt
 
-COPY webui.py python_header.py qgis-webhook-runner.py qgis-mcp-startup.py qgis-mcp-http.py container-fedora-start.py ./
+# Install the same QGIS 4 plugin and satellite presets used by the live service.
+RUN curl -fsSL --retry 3 https://plugins.qgis.org/plugins/quick_map_services/version/1.5.3/download/ -o /tmp/quick_map_services.zip \
+    && echo '783a5e0e9d36136bd3d7e755c9f7bbbdba49b6e3e5b87550d8fe6b0a0e7e253d  /tmp/quick_map_services.zip' | sha256sum -c - \
+    && python3 -m zipfile -e /tmp/quick_map_services.zip /usr/share/qgis/python/plugins \
+    && rm /tmp/quick_map_services.zip
+
+COPY osm-map.py webui.py python_header.py qgis-webhook-runner.py qgis-mcp-startup.py qgis-mcp-http.py container-fedora-start.py ./
 COPY functions ./functions
 COPY static ./static
 COPY templates ./templates

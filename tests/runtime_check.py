@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import csv
 import io
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -31,7 +32,7 @@ class Overpass(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
         data = json.dumps({"elements": [{"type": "node", "id": 7, "lat": 48.14, "lon": 11.57,
-            "tags": {"addr:street": "Runnerstraße", "addr:housenumber": "7", "addr:postcode": "81371"}}]}).encode()
+            "tags": {"addr:street": "Runnerstraße", "addr:housenumber": "7", "addr:postcode": "81371", "addr:city": "München"}}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -74,7 +75,7 @@ async def check():
                 await session.initialize()
                 tools = await session.list_tools()
                 names = {tool.name for tool in tools.tools}
-                assert {"osm_export_csv", "osm_export_status", "ping"} <= names
+                assert {"osm_export_csv", "osm_export_status", "osm_export_atlas", "osm_export_png", "osm_atlas_status", "ping"} <= names
                 ping = await session.call_tool("ping", {})
                 assert not ping.isError, ping
                 diagnostic = await session.call_tool("diagnose", {})
@@ -90,6 +91,26 @@ async def check():
                     await asyncio.sleep(0.25)
                 assert record["status"] == "done" and record["rows"] == 1, record
                 assert "Runnerstraße" in Path(record["path"]).read_text()
+                assert "map_column" not in record["columns"] and "map_row" not in record["columns"]
+                atlas_name = "runner_" + uuid.uuid4().hex
+                atlas = await session.call_tool("osm_export_atlas", {"name": atlas_name,
+                    "bbox": [48.139, 11.569, 48.141, 11.571], "basemap": "esri_satellite",
+                    "long_edge_mm": 100})
+                assert not atlas.isError, atlas
+                for _ in range(120):
+                    result = await session.call_tool("osm_atlas_status", {"name": atlas_name})
+                    assert not result.isError, result
+                    state = json.loads(result.content[0].text)
+                    if state["status"] in ("done", "failed"):
+                        break
+                    await asyncio.sleep(0.5)
+                assert state["status"] == "done" and state["written"] == 1, state
+                assert state["dpi"] == 300 and state["sheet_width_m"] == state["sheet_height_m"] == 1000
+                with Path(state["csv"]).open(newline="") as f:
+                    addresses = list(csv.DictReader(f))
+                assert len(addresses) == 1 and (addresses[0]["map_column"], addresses[0]["map_row"]) == ("A", "1")
+                with Image.open(Path(state["directory"]) / "A1.png") as sheet:
+                    assert sheet.format == "PNG" and abs(sheet.info["dpi"][0] - 300) < 0.1
                 print(json.dumps({"qgis_ping": [c.text for c in ping.content if hasattr(c, "text")], "mcp_tools": len(names), "export_rows": record["rows"]}))
     finally:
         server.shutdown()

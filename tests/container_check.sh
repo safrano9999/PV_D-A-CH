@@ -9,6 +9,7 @@ trap cleanup EXIT
 docker run --rm --pull never --entrypoint /opt/pv-dach-venv/bin/python \
   -v "$PWD/tests:/tests:ro" "$image" -m unittest discover -s /tests -p 'test_*.py' -v
 docker run -d --pull never --name "$name" \
+  -v "$PWD/tests/runner-tiles.ini:/usr/share/qgis/python/plugins/quick_map_services/quickmapservices_contrib/data_sources/esri_satellite/metadata.ini:ro" \
   -e PV_DACH_API_TOKEN -e PV_DACH_MCP_TOKEN \
   -e PV_DACH_OVERPASS_URL=http://127.0.0.1:9081/api/interpreter \
   -p 127.0.0.1:9000:9000 -v "$PWD/tests:/tests:ro" "$image"

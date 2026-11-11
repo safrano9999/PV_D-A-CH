@@ -72,6 +72,20 @@ the application database. Example request:
 {"bbox":[48.13,11.56,48.15,11.59],"filters":{"addr:housenumber":"*"},"columns":["addr:*","name"],"output":"munich.csv"}
 ```
 
+For satellite PNGs, `osm_export_png` renders a single rectangle and
+`osm_export_atlas` renders occupied sheets under `atlas_<name>/` in the
+export directory. The Fedora image includes QuickMapServices 1.5.3 with
+Google Satellite and Esri Satellite presets. `road_opacity` defaults to
+0.25 and accepts values from 0 to 1. The default atlas uses 1,000 × 1,000 m
+sheets at 300 DPI with a 420 mm long edge. Column letters run east from A,
+row numbers run south from 1. Poll `osm_atlas_status` for sheet, object
+and label counts. Crowded sheets can have more markers than visible labels.
+
+After the maps are complete, `addresses.csv` contains the plotted rows.
+`map_grid=1` adds `map_column` and `map_row`; `map_grid=0` omits both.
+Standalone CSV exports contain only the requested address and export fields.
+`plan_only=true` writes the sheet index without fetching imagery.
+
 The bbox order is south, west, north, east. Filters are ANDed; `*` means a tag must
 exist, other values are exact matches. Nodes, ways and relations are included and
 deduplicated by OSM type/ID. Ways/relations use Overpass bounding-box centers, which
