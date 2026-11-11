@@ -32,7 +32,7 @@ class Overpass(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
         data = json.dumps({"elements": [{"type": "node", "id": 7, "lat": 48.14, "lon": 11.57,
-            "tags": {"addr:street": "Runnerstraße", "addr:housenumber": "7", "addr:postcode": "81371", "addr:city": "München"}}]}).encode()
+            "tags": {"addr:street": "Runnerstraße", "addr:housenumber": "7", "addr:postcode": "81371", "addr:city": "München", "building":"yes", "roof:shape":"gabled", "map_column":"source value"}}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -92,25 +92,34 @@ async def check():
                 assert record["status"] == "done" and record["rows"] == 1, record
                 assert "Runnerstraße" in Path(record["path"]).read_text()
                 assert "map_column" not in record["columns"] and "map_row" not in record["columns"]
-                atlas_name = "runner_" + uuid.uuid4().hex
-                atlas = await session.call_tool("osm_export_atlas", {"name": atlas_name,
-                    "bbox": [48.139, 11.569, 48.141, 11.571], "basemap": "esri_satellite",
-                    "long_edge_mm": 100})
-                assert not atlas.isError, atlas
-                for _ in range(120):
-                    result = await session.call_tool("osm_atlas_status", {"name": atlas_name})
-                    assert not result.isError, result
-                    state = json.loads(result.content[0].text)
-                    if state["status"] in ("done", "failed"):
-                        break
-                    await asyncio.sleep(0.5)
-                assert state["status"] == "done" and state["written"] == 1, state
-                assert state["dpi"] == 300 and state["sheet_width_m"] == state["sheet_height_m"] == 1000
-                with Path(state["csv"]).open(newline="") as f:
-                    addresses = list(csv.DictReader(f))
-                assert len(addresses) == 1 and (addresses[0]["map_column"], addresses[0]["map_row"]) == ("A", "1")
-                with Image.open(Path(state["directory"]) / "A1.png") as sheet:
-                    assert sheet.format == "PNG" and abs(sheet.info["dpi"][0] - 300) < 0.1
+                for mode in ("default", "full"):
+                    atlas_name = "runner_" + uuid.uuid4().hex
+                    atlas = await session.call_tool("osm_export_atlas", {"name": atlas_name,
+                        "bbox": [48.139, 11.569, 48.141, 11.571], "basemap": "esri_satellite",
+                        "long_edge_mm": 100, "mode": mode})
+                    assert not atlas.isError, atlas
+                    for _ in range(120):
+                        result = await session.call_tool("osm_atlas_status", {"name": atlas_name})
+                        assert not result.isError, result
+                        state = json.loads(result.content[0].text)
+                        if state["status"] in ("done", "failed"):
+                            break
+                        await asyncio.sleep(0.5)
+                    assert state["status"] == "done" and state["written"] == 1, state
+                    assert state["dpi"] == 300 and state["sheet_width_m"] == state["sheet_height_m"] == 1000
+                    assert Path(state["csv"]).name == Path(state["directory"]).name + ".csv"
+                    with Path(state["csv"]).open(newline="") as f:
+                        reader = csv.DictReader(f)
+                        expected = ["addr:street","addr:housenumber","housenumber_appendix","addr:postcode","addr:city","map_column","map_row"]
+                        if mode == "full":
+                            expected += ["building", "osm:map_column", "roof:shape"]
+                        assert reader.fieldnames == expected, reader.fieldnames
+                        addresses = list(reader)
+                    if mode == "full":
+                        assert addresses[0]["osm:map_column"] == "source value" and addresses[0]["building"] == "yes"
+                    assert len(addresses) == 1 and (addresses[0]["map_column"], addresses[0]["map_row"]) == ("A", "1")
+                    with Image.open(Path(state["directory"]) / "A1.png") as sheet:
+                        assert sheet.format == "PNG" and abs(sheet.info["dpi"][0] - 300) < 0.1
                 print(json.dumps({"qgis_ping": [c.text for c in ping.content if hasattr(c, "text")], "mcp_tools": len(names), "export_rows": record["rows"]}))
     finally:
         server.shutdown()

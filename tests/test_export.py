@@ -63,9 +63,10 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(export.filters, dict.fromkeys(keys, "*"))
         with patch("osm_export.requests.post", return_value=Response({"elements": rows})):
             result = export.run()
+        expected = ["addr:street", "addr:housenumber", "housenumber_appendix", "addr:postcode", "addr:city"]
         with Path(result["path"]).open(newline="") as handle:
-            self.assertEqual(list(csv.reader(handle)), [keys + ["housenumber_appendix"], ["12", "Main", "01234", "Town", "a"]])
-        self.assertEqual((result["columns"], result["rows"]), (keys + ["housenumber_appendix"], 1))
+            self.assertEqual(list(csv.reader(handle)), [expected, ["Main", "12", "a", "01234", "Town"]])
+        self.assertEqual((result["columns"], result["rows"]), (expected, 1))
 
     def test_housenumber_projection(self):
         values = ["002/4", "3", "18 B", "Block A"]
@@ -85,6 +86,19 @@ class ExportTests(unittest.TestCase):
                     self.assertEqual([r["addr:housenumber"] for r in rows], values)
             result = OSMExport([0, 0, 1, 1], columns=["addr:street"], output="street.csv").run()
             self.assertNotIn("housenumber_appendix", result["columns"])
+
+    def test_full_exports_only_selected_rows_and_keeps_optional_tags_sparse(self):
+        base = {"addr:street":"Main", "addr:housenumber":"12a", "addr:postcode":"01234", "addr:city":"Town"}
+        elements = [{"type":"node","id":1,"tags":{**base,"roof:shape":"gable","name":"=formula"}},
+                    {"type":"node","id":2,"tags":{**base,"addr:housenumber":"2/4","building":"yes"}},
+                    {"type":"node","id":3,"tags":{"addr:housenumber":"5","excluded":"yes"}}]
+        with patch("osm_export.requests.post",return_value=Response({"elements":elements})):
+            result=OSMExport([0,0,1,1],complete_columns=True,mode="full").run()
+        with Path(result["path"]).open(newline="") as f:
+            reader=csv.reader(f)
+            self.assertEqual(next(reader),["addr:street","addr:housenumber","housenumber_appendix","addr:postcode","addr:city","building","name","roof:shape"])
+            self.assertEqual(list(reader),[["Main","12","a","01234","Town","","'=formula","gable"],
+                                           ["Main","2","/4","01234","Town","yes","",""]])
 
     def test_empty_result_has_headers(self):
         with patch("osm_export.requests.post", return_value=Response({"elements": []})):

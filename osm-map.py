@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parent / "functions"))
-from osm_export import DEFAULT_COLUMNS, OSMExport, export_directory, overpass_url, spreadsheet_cell
+from osm_export import DEFAULT_COLUMNS, OSMExport, export_directory, overpass_url, spreadsheet_cell, extra_tag_columns
 from PIL import Image, ImageDraw, ImageFont
 from qgis.core import (Qgis, QgsApplication, QgsCoordinateReferenceSystem, QgsCoordinateTransform,
                        QgsFeature, QgsGeometry, QgsMapRendererSequentialJob, QgsMapSettings,
@@ -65,15 +65,15 @@ def edge_positions(rows, bbox):
     return positions
 
 
-def selection_rows(bbox, filters):
+def selection_rows(bbox, filters, mode="default"):
     root=export_directory()
     query=OSMExport(bbox, columns=list(DEFAULT_COLUMNS), filters=filters if filters is not None else dict.fromkeys(DEFAULT_COLUMNS,"*"),
-                    output="selection.csv", spreadsheet_safe=False, housenumber_clear=0)
+                    output="selection.csv", spreadsheet_safe=False, housenumber_clear=0, mode=mode)
     previous=os.environ.get("PV_DACH_OSM_EXPORT_DIR")
     with tempfile.TemporaryDirectory(dir=root,prefix=".map-selection-") as tmp:
         try:
             os.environ["PV_DACH_OSM_EXPORT_DIR"]=tmp
-            result=query.run()
+            result=query.run(bundle_tags=mode=="full")
         finally:
             if previous is None:
                 os.environ.pop("PV_DACH_OSM_EXPORT_DIR",None)
@@ -82,6 +82,9 @@ def selection_rows(bbox, filters):
         with Path(result["path"]).open(newline="") as f:
             rows=[r for r in csv.DictReader(f) if filters is not None or all(r[k].strip() for k in DEFAULT_COLUMNS)]
     south,west,north,east=bbox
+    if mode == "full":
+        for row in rows:
+            row["_osm_extra_tags"] = json.loads(row["_osm_extra_tags"])
     outside=[r for r in rows if not (r["latitude"] and r["longitude"] and south<=float(r["latitude"])<=north and west<=float(r["longitude"])<=east)]
     edges=edge_positions(outside,bbox)
     for r in outside:
@@ -256,15 +259,24 @@ def column_name(index):
     return name
 
 
-def write_addresses(directory, cells, map_grid):
+def write_addresses(directory, cells, map_grid, mode="default"):
     """Publish after the sheet renders succeed, using their exact row groups."""
-    path = directory / "addresses.csv"
-    header = [*DEFAULT_COLUMNS, "housenumber_appendix"]
+    path = directory / f"{directory.name}.csv"
+    header = list(DEFAULT_COLUMNS)
+    header.insert(header.index("addr:housenumber") + 1, "housenumber_appendix")
     if map_grid:
         header.extend(["map_column", "map_row"])
+    extras = []
+    if mode == "full":
+        keys = set()
+        for objects in cells.values():
+            for obj in objects:
+                keys.update(obj["_osm_extra_tags"])
+        extras = extra_tag_columns(keys, header)
+        header.extend(name for _, name in extras)
     count = 0
     with tempfile.TemporaryDirectory(dir=directory, prefix=".addresses-") as tmp:
-        staged = Path(tmp) / "addresses.csv"
+        staged = Path(tmp) / path.name
         with staged.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.writer(handle)
             writer.writerow(header)
@@ -273,9 +285,12 @@ def write_addresses(directory, cells, map_grid):
                 for obj in objects:
                     raw = obj["addr:housenumber"].strip()
                     digits, suffix = re.fullmatch(r"([0-9]*)(.*)", raw, re.DOTALL).groups()
-                    values = [digits, obj["addr:street"], obj["addr:postcode"], obj["addr:city"], suffix.lstrip()]
+                    values = [obj["addr:street"], digits, suffix.lstrip(), obj["addr:postcode"], obj["addr:city"]]
                     if map_grid:
                         values.extend([col, iy+1])
+                    if extras:
+                        tags = obj["_osm_extra_tags"]
+                        values.extend(tags.get(key, "") for key, _ in extras)
                     writer.writerow([spreadsheet_cell(value) for value in values])
                     count += 1
             handle.flush()
@@ -290,13 +305,13 @@ def save_status(directory, **record):
     temp.replace(directory/"status.json")
 
 
-def atlas(bbox, directory, filters, dpi, basemap, long_edge_mm, sheet_width_m, sheet_height_m, plan_only, road_opacity=0.25, map_grid=1):
+def atlas(bbox, directory, filters, dpi, basemap, long_edge_mm, sheet_width_m, sheet_height_m, plan_only, road_opacity=0.25, map_grid=1, mode="default"):
     folder=export_directory()/directory
     with (folder/".running").open("w") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         save_status(folder,status="selecting")
         try:
-            rows=selection_rows(bbox,filters)
+            rows=selection_rows(bbox,filters,mode)
             south,west,north,east=bbox
             if max(abs(south),abs(north))>85:
                 raise ValueError("outside Web Mercator coverage")
@@ -338,9 +353,9 @@ def atlas(bbox, directory, filters, dpi, basemap, long_edge_mm, sheet_width_m, s
                         info=render(bounds,entry["file"],filters,dpi,basemap,long_edge_mm,road_opacity,rows=objects,directory=folder,sheet=sheet)
                         counts["written"]+=1
                         counts["labels"]+=info["labels"]
-                counts.update(write_addresses(folder,cells,map_grid and counts["written"] > 0))
+                counts.update(write_addresses(folder,cells,map_grid and counts["written"] > 0,mode))
             save_status(folder,status="planned" if plan_only else "done",dpi=dpi,
-                        sheet_width_m=sheet_width_m,sheet_height_m=sheet_height_m,map_grid=map_grid,**counts)
+                        sheet_width_m=sheet_width_m,sheet_height_m=sheet_height_m,map_grid=map_grid,mode=mode,**counts)
         except Exception as exc:
             save_status(folder,status="failed",error=str(exc),**locals().get("counts",{}))
             raise

@@ -19,7 +19,7 @@ import requests
 
 
 IDENTITY_COLUMNS = ("osm_type", "osm_id", "latitude", "longitude")
-DEFAULT_COLUMNS = ("addr:housenumber", "addr:street", "addr:postcode", "addr:city")
+DEFAULT_COLUMNS = ("addr:street", "addr:housenumber", "addr:postcode", "addr:city")
 DEFAULT_URL = "https://overpass-api.de/api/interpreter"
 MAX_BYTES = 256 * 1024 * 1024
 MAX_ROWS = 1_000_000
@@ -47,10 +47,23 @@ def spreadsheet_cell(value):
     return value
 
 
+def extra_tag_columns(keys, reserved, spreadsheet_safe=True):
+    """Keep raw keys for value lookup and give every CSV column a unique name."""
+    names = set(reserved)
+    columns = []
+    for key in sorted(keys):
+        name = spreadsheet_cell(key) if spreadsheet_safe else key
+        while name in names or (name != key and name in keys):
+            name = "osm:" + name
+        names.add(name)
+        columns.append((key, name))
+    return columns
+
+
 class OSMExport:
     """One validated export. Inputs never become code, paths, or arbitrary URLs."""
 
-    def __init__(self, bbox, columns=None, filters=None, output="addresses.csv", spreadsheet_safe=True, complete_columns=False, housenumber_clear=1):
+    def __init__(self, bbox, columns=None, filters=None, output="addresses.csv", spreadsheet_safe=True, complete_columns=False, housenumber_clear=1, mode="default"):
         if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
             raise ValueError("bbox must contain south, west, north, east")
         if any(isinstance(v, bool) for v in bbox):
@@ -61,6 +74,10 @@ class OSMExport:
             raise ValueError("invalid bbox; split rectangles crossing the date line")
         if columns is not None and not isinstance(columns, (list, tuple)):
             raise ValueError("columns must be a list")
+        if mode not in ("default", "full"):
+            raise ValueError("mode must be default or full")
+        self.mode = mode
+        self.use_default_columns = columns is None
         self.columns = list(DEFAULT_COLUMNS if columns is None else columns)
         if not 1 <= len(self.columns) <= 128 or any(not isinstance(c, str) or not re.fullmatch(r"[A-Za-z0-9_:.-]+\*?", c) for c in self.columns):
             raise ValueError("columns must be 1–128 OSM tag names or prefix patterns such as addr:*")
@@ -97,7 +114,7 @@ class OSMExport:
         bbox = ",".join(str(v) for v in self.bbox)
         return f"[out:json][timeout:120][maxsize:268435456];nwr{selectors}({bbox});out center tags;"
 
-    def run(self):
+    def run(self, *, bundle_tags=False):
         directory = export_directory()
         destination = directory / self.output
         if destination.exists() or destination.is_symlink():
@@ -136,11 +153,11 @@ class OSMExport:
                         tags = element.get("tags", {})
                         if self.complete_columns and any(not tags.get(key, "").strip() for key in self.columns):
                             continue
-                        selected = {k: v for k, v in tags.items() if any(fnmatch.fnmatchcase(k, c) for c in self.columns)}
+                        selected = tags if self.mode == "full" else {k: v for k, v in tags.items() if any(fnmatch.fnmatchcase(k, c) for c in self.columns)}
                         if any(not isinstance(v, str) for v in selected.values()):
                             raise ValueError("OSM tags must be strings")
                         present.update(selected)
-                        if len(present) > 512:
+                        if self.mode == "default" and len(present) > 512:
                             raise ValueError("more than 512 matching tag columns; narrow the selection")
                         location = element if kind == "node" else element.get("center", {})
                         lat, lon = location.get("lat"), location.get("lon")
@@ -155,13 +172,21 @@ class OSMExport:
                 staged = scratch / "export.csv"
                 with staged.open("w", newline="", encoding="utf-8") as handle:
                     writer = csv.writer(handle)
-                    header = columns if self.complete_columns else [*IDENTITY_COLUMNS, *columns]
+                    output_columns = columns.copy()
                     split_number = self.housenumber_clear and "addr:housenumber" in columns
                     if split_number:
                         if "housenumber_appendix" in columns:
                             raise ValueError("housenumber_appendix is a derived column; use housenumber_clear=0 to export the raw tag")
                         number_index = columns.index("addr:housenumber")
-                        header = [*header, "housenumber_appendix"]
+                        appendix_index = number_index + 1 if self.use_default_columns else len(columns)
+                        output_columns.insert(appendix_index, "housenumber_appendix")
+                    header = output_columns if self.complete_columns else [*IDENTITY_COLUMNS, *output_columns]
+                    extras = []
+                    if bundle_tags:
+                        header = [*header, "_osm_extra_tags"]
+                    elif self.mode == "full":
+                        extras = extra_tag_columns(present.difference(columns), header, self.spreadsheet_safe)
+                        header = [*header, *(name for _, name in extras)]
                     writer.writerow(header)
                     for kind, identifier, lat, lon, values in db.execute("SELECT * FROM rows ORDER BY kind,id"):
                         values = json.loads(values)
@@ -169,7 +194,11 @@ class OSMExport:
                         if split_number:
                             number, appendix = re.fullmatch(r"([0-9]*)(.*)", cells[number_index].strip(), re.DOTALL).groups()
                             cells[number_index] = number
-                            cells.append(appendix.lstrip())
+                            cells.insert(appendix_index, appendix.lstrip())
+                        if bundle_tags:
+                            cells.append(json.dumps({k: v for k, v in values.items() if k not in columns}, ensure_ascii=False))
+                        elif extras:
+                            cells.extend(values.get(k, "") for k, _ in extras)
                         if self.spreadsheet_safe:
                             cells = [spreadsheet_cell(v) for v in cells]
                         writer.writerow(cells if self.complete_columns else [kind, identifier, lat, lon, *cells])
@@ -183,10 +212,11 @@ class OSMExport:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bbox", nargs=4, type=float, required=True, metavar=("SOUTH", "WEST", "NORTH", "EAST"))
-    parser.add_argument("--columns", nargs="+", default=list(DEFAULT_COLUMNS))
+    parser.add_argument("--columns", nargs="+")
     parser.add_argument("--filters", type=json.loads, default=None, help='JSON tag filters; "*" means tag exists')
     parser.add_argument("--output", default="addresses.csv")
     parser.add_argument("--housenumber-clear", type=int, choices=(0, 1), default=1)
+    parser.add_argument("--mode", choices=("default", "full"), default="default")
     args = parser.parse_args()
     print(json.dumps(OSMExport(**vars(args)).run()))
 

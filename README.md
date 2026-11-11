@@ -54,10 +54,10 @@ supported; callers cannot supply an arbitrary target URL.
 
 MCP tools `osm_export_csv` and `osm_export_status` use the same background worker
 as the HTTP API. Calling `osm_export_csv` with just `bbox` and `output` writes
-five columns in order: `addr:housenumber`, `addr:street`, `addr:postcode`,
-`addr:city`, `housenumber_appendix`. The four source tags are required.
+five columns in order: `addr:street`, `addr:housenumber`, `housenumber_appendix`,
+`addr:postcode`, `addr:city`. The four source tags are required.
 For every export that includes `addr:housenumber`, `housenumber_clear=1` (default)
-keeps the leading digits and writes the remaining text to the last column.
+keeps the leading digits and writes the remaining text to the appendix column.
 For example, `11a` yields `11` and `a`, and `2/4` yields `2` and `/4`.
 Plain numbers have an empty appendix. Values without leading digits go entirely
 in the appendix. Use `housenumber_clear=0` (CLI: `--housenumber-clear 0`)
@@ -81,9 +81,12 @@ sheets at 300 DPI with a 420 mm long edge. Column letters run east from A,
 row numbers run south from 1. Poll `osm_atlas_status` for sheet, object
 and label counts. Crowded sheets can have more markers than visible labels.
 
-After the maps are complete, `addresses.csv` contains the plotted rows.
+After the maps are complete, `atlas_<name>/atlas_<name>.csv` contains the plotted rows.
 `map_grid=1` adds `map_column` and `map_row`; `map_grid=0` omits both.
-Standalone CSV exports contain only the requested address and export fields.
+For both CSV and atlas exports, `mode="default"` keeps the usual projection.
+Set `mode="full"` to append every additional OSM tag found on the selected objects,
+sorted by tag name. Missing values are blank. The address fields and optional atlas
+sheet references stay at the left. Standalone exports omit sheet references.
 `plan_only=true` writes the sheet index without fetching imagery.
 
 The bbox order is south, west, north, east. Filters are ANDed; `*` means a tag must

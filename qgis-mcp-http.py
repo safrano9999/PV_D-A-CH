@@ -40,15 +40,18 @@ async def _api(method, path, payload=None):
 @mcp.tool()
 async def osm_export_csv(bbox: list[float], columns: list[str] | None = None,
                          filters: dict[str, str] | None = None, output: str = "addresses.csv",
-                         complete_columns: bool | None = None, housenumber_clear: Literal[0, 1] = 1) -> dict:
+                         complete_columns: bool | None = None, housenumber_clear: Literal[0, 1] = 1,
+                         mode: Literal["default", "full"] = "default") -> dict:
     """Start an OSM CSV export. bbox is south,west,north,east; addr:* selects all address tags.
 
     With only bbox and output, require house number, street, postcode and city.
     Whenever addr:housenumber is exported, housenumber_clear=1 keeps its leading digits
-    and appends housenumber_appendix as the last CSV column (11a -> 11 and a,
+    and writes housenumber_appendix next to the number in the default CSV (11a -> 11 and a,
     2/4 -> 2 and /4). Plain numbers have a blank appendix. Set 0 for the raw OSM value. complete_columns=True applies the same rule
     to custom literal columns. Filters are ANDed; '*' means existence. CSV is written to
     PV_DACH_OSM_EXPORT_DIR, never returned inline. Poll osm_export_status(job_id).
+    mode="full" appends all additional OSM tags on the selected objects in alphabetical order.
+    Missing tag values are blank. mode="default" uses the regular projection.
     A standalone CSV does not contain sheet coordinates. Use osm_export_atlas to
     create maps and the matching address table with map_column and map_row.
     Ways/relations use Overpass bounding-box centers, not address-point coordinates.
@@ -56,7 +59,7 @@ async def osm_export_csv(bbox: list[float], columns: list[str] | None = None,
     if complete_columns is None:
         complete_columns = columns is None and filters is None
     return await _api("POST", "/api/osm/exports", {"bbox": bbox, "columns": columns, "filters": filters,
-                      "output": output, "complete_columns": complete_columns, "housenumber_clear": housenumber_clear})
+                      "output": output, "complete_columns": complete_columns, "housenumber_clear": housenumber_clear, "mode": mode})
 
 
 _map_slot = asyncio.Lock()
@@ -107,16 +110,19 @@ def atlas_directory(name):
 async def osm_export_atlas(bbox: list[float], name: str, filters: dict[str,str] | None = None,
                            dpi: int = 300, basemap: Literal["google_sat","esri_satellite"] = "google_sat",
                            long_edge_mm: int = 420, sheet_width_m: int = 1000, sheet_height_m: int = 1000,
-                           plan_only: bool = False, road_opacity: float = 0.25, map_grid: Literal[0, 1] = 1) -> dict:
+                           plan_only: bool = False, road_opacity: float = 0.25, map_grid: Literal[0, 1] = 1,
+                           mode: Literal["default","full"] = "default") -> dict:
     """Export a city grid of labelled satellite PNGs. Bbox is south,west,north,east.
     A1 is northwest. Columns A, B, ... Z, AA run east and rows 1, 2, ... run south.
     Fetch the selection once; assign each located object to one sheet. Each occupied
     sheet gets one PNG and an entry in index.csv. plan_only writes the index and
     reports sheet counts without fetching imagery. Poll osm_atlas_status(name).
     road_opacity controls OSM road lines below address markers (0–1, default 0.25).
-    After rendering the sheets, addresses.csv contains the plotted addresses.
+    After rendering the sheets, atlas_<name>.csv inside atlas_<name>/ contains the plotted addresses
+    in the order street, house number, appendix, postcode, city, followed by optional sheet coordinates.
     map_grid=1 appends map_column (A, B, ... AA) and map_row (1, 2, ...); 0 omits
-    the two columns. The default atlas uses 1000 by 1000 m sheets at 300 dpi.
+    the two columns. mode="full" appends all further OSM tag columns after the
+    address and optional sheet columns; missing values are blank. The default atlas uses 1000 by 1000 m sheets at 300 dpi.
     No map columns are added by the standalone osm_export_csv tool. Use a fresh name.
     """
     global _atlas_process
@@ -132,7 +138,7 @@ async def osm_export_atlas(bbox: list[float], name: str, filters: dict[str,str] 
     folder.mkdir()
     (folder/"status.json").write_text(json.dumps({"status":"queued"}))
     payload=dict(bbox=bbox,directory=folder.name,filters=filters,dpi=dpi,basemap=basemap,
-                 long_edge_mm=long_edge_mm,sheet_width_m=sheet_width_m,sheet_height_m=sheet_height_m,plan_only=plan_only,road_opacity=road_opacity,map_grid=map_grid)
+                 long_edge_mm=long_edge_mm,sheet_width_m=sheet_width_m,sheet_height_m=sheet_height_m,plan_only=plan_only,road_opacity=road_opacity,map_grid=map_grid,mode=mode)
     try:
         with (folder/"render.log").open("x") as log:
             _atlas_process=await asyncio.create_subprocess_exec(

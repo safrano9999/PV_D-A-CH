@@ -72,6 +72,7 @@ class OSMExportRequest(BaseModel):
     spreadsheet_safe: bool = True
     complete_columns: bool = False
     housenumber_clear: Literal[0, 1] = 1
+    mode: Literal["default", "full"] = "default"
 
 
 @app.post("/api/osm/exports", status_code=202)
