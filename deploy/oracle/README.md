@@ -13,3 +13,10 @@ Pull `ghcr.io/safrano9999/pv-d-a-ch-fedora45:latest` explicitly with `podman pul
 on Oracle before starting `pv-dach-qgis.service`. Caddy keeps its existing 6006
 (WebUI/API), 6007 (MCP) and 6008 (WebDAV) frontends. Citadel owns their external
 routes and Access policies. No new Fedora-AI instance is configured here.
+
+## LLM gateway
+
+The Oracle application uses `http://litellm-free-litellm:4000/v1` on
+`litellm-free_default`. Set `PV_DACH_OPENAI_V1_DEFAULT_LLM=default` in
+`config.conf`. Its private `.env` holds a separate LiteLLM virtual key restricted
+to `default`; configure the real provider/model centrally in LiteLLM.
