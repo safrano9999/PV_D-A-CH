@@ -34,6 +34,13 @@ for key in ['PV_DACH_DATA_VOLUMES','PV_DACH_EXPORT_VOLUMES']:
     if values.get(key): lines.append('Volume='+values[key])
 for key in sorted(k for k in values if k.startswith('ADDITIONAL_LINE')):
     lines.append(values[key])
+for key, value in {
+    'OPENAI_V1_PROVIDER': 'litellm',
+    'OPENAI_V1_URL': 'http://litellm-free-litellm:4000/v1',
+    'OPENAI_V1_PORT': '4000',
+    'PV_DACH_OPENAI_V1_DEFAULT_LLM': 'default',
+}.items():
+    lines.append('Environment='+key+'='+value)
 lines += ['', '[Service]', 'Restart=on-failure', 'RestartSec=10',
           'TimeoutStartSec=300', '', '[Install]', 'WantedBy=default.target', '']
 quadlet = root / (name+'.container')
