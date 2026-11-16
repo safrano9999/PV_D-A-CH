@@ -35,7 +35,7 @@ for key in ['PV_DACH_DATA_VOLUMES','PV_DACH_EXPORT_VOLUMES']:
 for key in sorted(k for k in values if k.startswith('ADDITIONAL_LINE')):
     lines.append(values[key])
 lines += ['', '[Service]', 'Restart=on-failure', 'RestartSec=10',
-          'TimeoutStartSec=180', '', '[Install]', 'WantedBy=default.target', '']
+          'TimeoutStartSec=300', '', '[Install]', 'WantedBy=default.target', '']
 quadlet = root / (name+'.container')
 quadlet.write_text('\n'.join(lines))
 link = Path.home()/'.config/containers/systemd'/quadlet.name
