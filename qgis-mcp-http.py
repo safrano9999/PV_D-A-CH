@@ -1,6 +1,7 @@
 """Native QGIS MCP over Streamable HTTP, plus the PV-D-A-CH export bridge."""
 
 import asyncio
+from base64 import b64encode
 import hmac
 import json
 import re
@@ -11,7 +12,10 @@ from typing import Literal
 
 import httpx
 import uvicorn
-from starlette.responses import JSONResponse
+from mcp.types import Icon
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse
+from starlette.staticfiles import StaticFiles
 
 # Internal wiring is fixed; external URLs/ports belong to the reverse proxy.
 os.environ["QGIS_MCP_HOST"] = "127.0.0.1"
@@ -21,12 +25,29 @@ os.environ.pop("QGIS_MCP_INSTANCES", None)
 from mcp.server.transport_security import TransportSecuritySettings
 from qgis_mcp.server import mcp
 
+STATIC_DIR = Path(__file__).resolve().with_name("static")
+icon_data = b64encode((STATIC_DIR / "mcp-icon.svg").read_bytes()).decode("ascii")
+mcp._mcp_server.icons = [Icon(src=f"data:image/svg+xml;base64,{icon_data}", mimeType="image/svg+xml")]
+
 mcp.settings.host = "0.0.0.0"
 mcp.settings.port = 8000
 mcp.settings.stateless_http = True
 mcp.settings.json_response = True
 # Endpoint authentication is enforced for every HTTP request below, including discovery.
 mcp.settings.transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+
+
+@mcp.custom_route("/", methods=["GET", "HEAD"])
+async def discovery(_request: Request) -> FileResponse:
+    return FileResponse(STATIC_DIR / "mcp.html", media_type="text/html")
+
+
+@mcp.custom_route("/static/{path:path}", methods=["GET", "HEAD"])
+async def static_asset(request: Request):
+    return await static_files.get_response(request.path_params["path"], request.scope)
+
+
+static_files = StaticFiles(directory=STATIC_DIR)
 
 
 async def _api(method, path, payload=None):

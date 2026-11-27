@@ -1,23 +1,23 @@
 /* PV D-A-CH WebUI — Light Theme, Switches */
 :root {
-  --bg: #f5f6f8;
+  --bg: var(--f24-paper);
   --surface: #ffffff;
-  --card: #f0f1f3;
-  --accent: #2563eb;
-  --accent2: #0891b2;
-  --text: #1e293b;
-  --text-dim: #64748b;
-  --border: #e2e8f0;
-  --success: #16a34a;
-  --warn: #d97706;
-  --danger: #dc2626;
+  --card: var(--f24-panel);
+  --accent: var(--f24-blue);
+  --accent2: var(--f24-action);
+  --text: var(--f24-ink);
+  --text-dim: var(--f24-muted);
+  --border: var(--f24-line);
+  --success: var(--f24-success);
+  --warn: var(--f24-warning);
+  --danger: var(--f24-danger);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-  background: var(--bg);
+  font-family: var(--f24-sans);
+  background: var(--f24-page);
   color: var(--text);
   min-height: 100vh;
 }
@@ -134,7 +134,7 @@ input[type="text"], input[type="number"], select, textarea {
 input:focus, select:focus, textarea:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(37,99,235,0.1);
+  box-shadow: 0 0 0 3px rgba(25,117,209,0.1);
 }
 textarea {
   font-family: 'Consolas', 'Fira Code', monospace;
@@ -163,7 +163,7 @@ textarea {
 .switch .slider {
   position: absolute;
   inset: 0;
-  background: #cbd5e1;
+  background: var(--f24-line);
   border-radius: 24px;
   cursor: pointer;
   transition: background 0.2s;
@@ -238,7 +238,7 @@ textarea {
   background: var(--accent);
   color: white;
 }
-.btn-primary:hover { background: #1d4ed8; }
+.btn-primary:hover { background: var(--f24-action); }
 .btn-secondary {
   background: var(--bg);
   color: var(--text);
@@ -311,9 +311,9 @@ textarea {
   font-weight: 600;
   white-space: nowrap;
 }
-.status-0 { background: #f1f5f9; color: #94a3b8; }
+.status-0 { background: var(--f24-wash); color: var(--f24-outline); }
 .status-1 { background: #dcfce7; color: var(--success); }
-.status-2 { background: #ede9fe; color: #7c3aed; }
+.status-2 { background: var(--f24-wash); color: var(--f24-action); }
 
 /* Stats bar */
 .stats-bar {
@@ -346,13 +346,13 @@ textarea {
   display: block;
 }
 .verbose-panel {
-  background: #1e293b;
+  background: var(--f24-ink);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.75rem;
   font-family: 'Consolas', 'Fira Code', monospace;
   font-size: 0.78rem;
-  color: #a3e635;
+  color: var(--f24-success);
   max-height: 400px;
   overflow-y: auto;
   white-space: pre-wrap;
@@ -544,3 +544,6 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   .btn { padding: 0.45rem 1rem; font-size: 0.85rem; }
   .btn-sm { padding: 0.25rem 0.6rem; font-size: 0.75rem; }
 }
+
+nav .logo { display: inline-flex; align-items: center; gap: .5rem; color: var(--f24-ink); }
+.card { box-shadow: var(--f24-shadow); }

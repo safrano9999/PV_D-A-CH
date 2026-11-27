@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="PV D-A-CH MCP">
+<g transform="matrix(0.51587987,0,-0.12480447,1,39.8447,0.64892269)" fill="#1975d1">
+    <rect x="48" y="0" width="18" height="512" opacity="1"/>
+    <rect x="78" y="0" width="29" height="512" opacity="0.5"/>
+    <rect x="119" y="0" width="47" height="512" opacity="0.25"/>
+    <rect x="180" y="0" width="76" height="512" opacity="0.125"/>
+    <rect x="270" y="0" width="124" height="512" opacity="0.0625"/>
+    <rect x="408" y="0" width="166" height="512" opacity="0.03125"/>
+    <rect x="588" y="0" width="320" height="512" opacity="0.015625"/>
+  </g>
+<g transform="scale(.84)"><metadata>Emoji artwork by Twitter and other contributors, Twemoji 14.0.2. Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Source: https://raw.githubusercontent.com/twitter/twemoji/v14.0.2/assets/svg/2600.svg</metadata>
+<svg x="90" y="60" width="380" height="380" viewBox="0 0 36 36"><path fill="#FFAC33" d="M16 2s0-2 2-2 2 2 2 2v2s0 2-2 2-2-2-2-2V2zm18 14s2 0 2 2-2 2-2 2h-2s-2 0-2-2 2-2 2-2h2zM4 16s2 0 2 2-2 2-2 2H2s-2 0-2-2 2-2 2-2h2zm5.121-8.707s1.414 1.414 0 2.828-2.828 0-2.828 0L4.878 8.708s-1.414-1.414 0-2.829c1.415-1.414 2.829 0 2.829 0l1.414 1.414zm21 21s1.414 1.414 0 2.828-2.828 0-2.828 0l-1.414-1.414s-1.414-1.414 0-2.828 2.828 0 2.828 0l1.414 1.414zm-.413-18.172s-1.414 1.414-2.828 0 0-2.828 0-2.828l1.414-1.414s1.414-1.414 2.828 0 0 2.828 0 2.828l-1.414 1.414zm-21 21s-1.414 1.414-2.828 0 0-2.828 0-2.828l1.414-1.414s1.414-1.414 2.828 0 0 2.828 0 2.828l-1.414 1.414zM16 32s0-2 2-2 2 2 2 2v2s0 2-2 2-2-2-2-2v-2z"/><circle fill="#FFAC33" cx="18" cy="18" r="10"/></svg></g>
+<g transform="translate(333 326) scale(0.96)" fill="none">
+    <path d="M18 84.8528L85.8822 16.9706C95.2548 7.59798 110.451 7.59798 119.823 16.9706V16.9706C129.196 26.3431 129.196 41.5391 119.823 50.9117L68.5581 102.177" stroke="#000000" stroke-width="12" stroke-linecap="round"/>
+    <path d="M69.2652 101.47L119.823 50.9117C129.196 41.5391 144.392 41.5391 153.765 50.9117L154.118 51.2652C163.491 60.6378 163.491 75.8338 154.118 85.2063L92.7248 146.6C89.6006 149.724 89.6006 154.789 92.7248 157.913L105.331 170.52" stroke="#000000" stroke-width="12" stroke-linecap="round"/>
+    <path d="M102.853 33.9411L52.6482 84.1457C43.2756 93.5183 43.2756 108.714 52.6482 118.087V118.087C62.0208 127.459 77.2167 127.459 86.5893 118.087L136.794 67.8822" stroke="#000000" stroke-width="12" stroke-linecap="round"/>
+  </g>
+</svg>

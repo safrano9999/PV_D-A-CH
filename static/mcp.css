@@ -1,0 +1,24 @@
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--f24-page);
+  color: var(--f24-ink);
+  font-family: var(--f24-sans);
+}
+
+main {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  max-width: 36rem;
+  margin: clamp(1rem, 6vw, 4rem) auto;
+  padding: 1.25rem;
+  border: 1px solid var(--f24-line);
+  border-radius: 10px;
+  background: var(--f24-panel);
+  box-shadow: var(--f24-shadow);
+}
+
+h1 { margin: 0; font-size: clamp(1.25rem, 4vw, 1.75rem); }
+p { margin: .5rem 0 0; color: var(--f24-muted); }
+code { color: var(--f24-action); font-family: var(--f24-mono); }

@@ -4,12 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>PV_D-A-CH{% block title_extra %}{% endblock %}</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=f24-1">
+  <link rel="stylesheet" href="/static/f24.css">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <nav>
-    <a href="/" class="logo">PV D-A-CH</a>
+    <a href="/" class="logo"><img class="app-mark" src="/static/favicon.svg" alt="">PV D-A-CH</a>
     <a href="/osm" {% if active == 'osm' %}class="active"{% endif %}>OSM</a>
     <a href="/generate" {% if active == 'generate' %}class="active"{% endif %} id="nav-generate">Generate</a>
     <a href="/view" {% if active == 'view' %}class="active"{% endif %}>View / Export</a>
