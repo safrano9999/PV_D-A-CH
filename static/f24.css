@@ -1,0 +1,35 @@
+/* F24 SALES application colors and typography. */
+@font-face {
+  font-family: "Adwaita Sans";
+  src: url("fonts/AdwaitaSans-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --f24-paper: #e7ebef;
+  --f24-panel: #f7fafc;
+  --f24-card: #fff;
+  --f24-ink: #142235;
+  --f24-muted: #536679;
+  --f24-line: #ccd7e1;
+  --f24-blue: #1975d1;
+  --f24-action: #1262b2;
+  --f24-wash: #e7f1fc;
+  --f24-outline: #8eb7df;
+  --f24-success: #216545;
+  --f24-warning: #805014;
+  --f24-danger: #a12c38;
+  --f24-page: linear-gradient(155deg, #f7f9fb 0, var(--f24-paper) 620px, #edf1f5 100%);
+  --f24-shadow: 0 2px 8px rgb(20 34 53 / 8%);
+  --f24-sans: "Adwaita Sans", system-ui, sans-serif;
+  --f24-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  accent-color: var(--f24-blue);
+}
+
+::selection { background: var(--f24-wash); color: var(--f24-ink); }
+:focus-visible { outline: 2px solid var(--f24-blue); outline-offset: 2px; }
+::placeholder { color: var(--f24-muted); opacity: 1; }
+.app-mark { width: 2.25rem; height: 2.25rem; flex: none; vertical-align: middle; }
