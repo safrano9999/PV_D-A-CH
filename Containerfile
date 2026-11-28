@@ -46,6 +46,7 @@ COPY webui.py ./
 COPY config.conf_example env.example ./
 COPY PV_D-A-CH.toml calibration.toml map_sources.toml references.toml vision_questions.toml ./
 COPY functions ./functions
+COPY qgis_http.py ./
 COPY static ./static
 COPY templates ./templates
 COPY calibration ./calibration

@@ -53,12 +53,18 @@ case "${PV_DACH_QGIS_WEBHOOK_SERVER_ON:-false,,}" in
         /usr/local/bin/pv-dach-qgis-webhook-start &
         webhook_pid="$!"
         background_pids+=("$webhook_pid")
-        sleep 1
-        if ! kill -0 "$webhook_pid" 2>/dev/null; then
-            wait "$webhook_pid"
-        fi
-        probe_status="$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
-            "http://127.0.0.1:${PV_DACH_QGIS_WEBHOOK_SERVER_PORT:-9000}/hooks/pv-dach-render" || true)"
+        for ((attempt=0; attempt<60; attempt++)); do
+            if ! kill -0 "$webhook_pid" 2>/dev/null; then
+                wait "$webhook_pid"
+                exit 1
+            fi
+            probe_status="$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' -X POST \
+                "http://127.0.0.1:${PV_DACH_QGIS_WEBHOOK_SERVER_PORT:-9000}/hooks/pv-dach-render" || true)"
+            case "$probe_status" in
+                000|503) sleep 0.25 ;;
+                *) break ;;
+            esac
+        done
         if [ "$probe_status" != "403" ]; then
             echo "PV D-A-CH QGIS webhook start probe failed: HTTP ${probe_status:-none}." >&2
             kill "$webhook_pid" >/dev/null 2>&1 || true

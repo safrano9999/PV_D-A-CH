@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Start the shared QGIS webhook on a baremetal installation."""
 
+import asyncio
 import os
 from pathlib import Path
 import shutil
@@ -35,19 +36,9 @@ def main():
         raise RuntimeError("PV_DACH_QGIS_WEBHOOK_SERVER_TOKEN is required")
     port = get_port("PV_DACH_QGIS_WEBHOOK_SERVER_PORT", 9000)
     os.environ["PV_DACH_QGIS_RUNNER"] = str(ROOT / "qgis-webhook-runner.py")
-    os.execv(
-        _webhook_binary(),
-        [
-            "webhook",
-            "-hooks",
-            str(ROOT / "qgis-hooks.json.tmpl"),
-            "-template",
-            "-ip",
-            "0.0.0.0",
-            "-port",
-            str(port),
-        ],
-    )
+    from qgis_http import serve
+
+    asyncio.run(serve(_webhook_binary(), ROOT / "qgis-hooks.json.tmpl", port))
 
 
 if __name__ == "__main__":

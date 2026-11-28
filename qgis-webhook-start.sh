@@ -26,8 +26,4 @@ if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
 fi
 
 export PV_DACH_QGIS_RUNNER="${PV_DACH_QGIS_RUNNER:-/usr/local/libexec/pv-dach-qgis-webhook-runner}"
-exec webhook \
-    -hooks /etc/pv-dach/qgis-hooks.json.tmpl \
-    -template \
-    -ip 0.0.0.0 \
-    -port "$port"
+exec /opt/pv-dach-venv/bin/python /opt/safrano9999/PV_D-A-CH/qgis_http.py "$port"
