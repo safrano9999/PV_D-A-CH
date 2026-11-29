@@ -65,7 +65,8 @@ def main():
                     raise TimeoutError("QGIS MCP plugin did not become ready")
                 time.sleep(0.5)
         start([sys.executable, "-m", "uvicorn", "webui:app", "--app-dir", str(ROOT), "--host", "0.0.0.0", "--port", "9000", "--workers", "1"])
-        start([sys.executable, str(ROOT / "qgis-mcp-http.py")])
+        start([sys.executable, "-m", "uvicorn", "functions.mcp_transport:create_app", "--factory",
+               "--app-dir", str(ROOT), "--host", "0.0.0.0", "--port", "8000"])
         while all(p.poll() is None for p in children):
             time.sleep(0.5)
         raise RuntimeError("a required service exited")

@@ -2,7 +2,6 @@
 
 import asyncio
 from base64 import b64encode
-import hmac
 import json
 import re
 from pathlib import Path
@@ -14,10 +13,10 @@ import httpx
 import uvicorn
 from mcp.types import Icon
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse
 from starlette.staticfiles import StaticFiles
 
-from functions.web_security import public_favicon
+from functions.mcp_transport import AuthenticatedMCP
 
 # Internal wiring is fixed; external URLs/ports belong to the reverse proxy.
 os.environ["QGIS_MCP_HOST"] = "127.0.0.1"
@@ -204,24 +203,6 @@ async def osm_export_status(job_id: str) -> dict:
     if len(job_id) != 32 or any(c not in "0123456789abcdef" for c in job_id):
         raise ValueError("invalid job id")
     return await _api("GET", "/api/osm/exports/" + job_id)
-
-
-class AuthenticatedMCP:
-    def __init__(self, app, token):
-        if len(token) < 32 or token.startswith("example"):
-            raise ValueError("PV_DACH_MCP_TOKEN must contain at least 32 characters")
-        self.app, self.token = app, token.encode()
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] == "http":
-            icon = public_favicon(scope, "mcp-icon.svg")
-            if icon is not None:
-                return await icon(scope, receive, send)
-            headers = dict(scope["headers"])
-            supplied = headers.get(b"authorization", b"")
-            if not hmac.compare_digest(supplied, b"Bearer " + self.token):
-                return await JSONResponse({"error": "authentication required"}, 401)(scope, receive, send)
-        await self.app(scope, receive, send)
 
 
 if __name__ == "__main__":
