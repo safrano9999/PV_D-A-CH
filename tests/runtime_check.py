@@ -71,7 +71,7 @@ async def check():
         async with httpx.AsyncClient(timeout=10) as client:
             for port, filename, protected in ((9000, "favicon.svg", "/api/stats"), (8000, "mcp-icon.svg", "/mcp")):
                 base = f"http://127.0.0.1:{port}"
-                expected = (Path("static") / filename).read_bytes()
+                expected = (Path("/opt/safrano9999/PV_D-A-CH/static") / filename).read_bytes()
                 for path in ("/favicon.svg", f"/static/{filename}"):
                     icon = await client.get(base + path)
                     assert icon.status_code == 200 and icon.content == expected
