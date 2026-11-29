@@ -26,6 +26,15 @@ class MCPTransportTests(unittest.TestCase):
             response = client.get(path)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.content, expected)
+        page = client.get("/")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('<meta name="citadel-page-role" content="mcp-discovery">', page.text)
+        self.assertEqual(client.head("/").content, b"")
+        for path in ("/static/f24.css", "/static/mcp.css"):
+            self.assertEqual(client.get(path).status_code, 200)
+        for path in ("/", "/mcp"):
+            self.assertEqual(client.post(path).status_code, 401)
+        self.assertEqual(client.get("/static/mcp.html").status_code, 401)
         self.assertEqual(client.get("/mcp").status_code, 401)
         self.assertEqual(client.post("/favicon.svg").status_code, 401)
         self.assertEqual(client.get("/mcp", headers={"Authorization": f"Bearer {token}"}).text, "MCP tool handler")

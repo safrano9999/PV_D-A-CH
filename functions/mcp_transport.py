@@ -1,12 +1,19 @@
-"""Serve PV MCP tools with the image's HTTP authentication and public favicon."""
+"""Serve PV MCP tools with the image's HTTP authentication and public discovery page."""
 
 import hmac
 from importlib import import_module
 import os
 
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
 
-from .web_security import public_favicon
+from .web_security import STATIC_DIR, public_favicon
+
+
+DISCOVERY_FILES = {
+    "/": "mcp.html",
+    "/static/f24.css": "f24.css",
+    "/static/mcp.css": "mcp.css",
+}
 
 
 class AuthenticatedMCP:
@@ -17,6 +24,9 @@ class AuthenticatedMCP:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
+            if scope["method"] in {"GET", "HEAD"} and scope["path"] in DISCOVERY_FILES:
+                page = FileResponse(STATIC_DIR / DISCOVERY_FILES[scope["path"]])
+                return await page(scope, receive, send)
             icon = public_favicon(scope, "mcp-icon.svg")
             if icon is not None:
                 return await icon(scope, receive, send)
