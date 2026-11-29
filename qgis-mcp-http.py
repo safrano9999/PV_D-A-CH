@@ -17,6 +17,8 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
 from starlette.staticfiles import StaticFiles
 
+from functions.web_security import public_favicon
+
 # Internal wiring is fixed; external URLs/ports belong to the reverse proxy.
 os.environ["QGIS_MCP_HOST"] = "127.0.0.1"
 os.environ["QGIS_MCP_PORT"] = "9876"
@@ -33,7 +35,7 @@ mcp.settings.host = "0.0.0.0"
 mcp.settings.port = 8000
 mcp.settings.stateless_http = True
 mcp.settings.json_response = True
-# Endpoint authentication is enforced for every HTTP request below, including discovery.
+# Discovery and tool requests require a bearer token.
 mcp.settings.transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
 
 
@@ -212,6 +214,9 @@ class AuthenticatedMCP:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
+            icon = public_favicon(scope, "mcp-icon.svg")
+            if icon is not None:
+                return await icon(scope, receive, send)
             headers = dict(scope["headers"])
             supplied = headers.get(b"authorization", b"")
             if not hmac.compare_digest(supplied, b"Bearer " + self.token):

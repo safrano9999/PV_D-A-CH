@@ -3,9 +3,19 @@
 import base64
 import hmac
 import os
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
+
+
+STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+
+
+def public_favicon(scope, filename):
+    if scope["method"] in {"GET", "HEAD"} and scope["path"] in {"/favicon.svg", f"/static/{filename}"}:
+        return FileResponse(STATIC_DIR / filename, media_type="image/svg+xml")
+    return None
 
 
 class WebSecurity:
@@ -15,6 +25,9 @@ class WebSecurity:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        icon = public_favicon(scope, "favicon.svg")
+        if icon is not None:
+            return await icon(scope, receive, send)
         headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope["headers"]}
         token = os.environ.get("PV_DACH_API_TOKEN", "").strip()
         supplied = headers.get("authorization", "")

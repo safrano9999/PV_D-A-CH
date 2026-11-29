@@ -69,7 +69,18 @@ async def check():
             image = Image.open(io.BytesIO(base64.b64decode(rendered.json()["image_base64"])))
             assert image.size == (256, 128), image.size
         async with httpx.AsyncClient(timeout=10) as client:
-            assert (await client.get("http://127.0.0.1:8000/mcp")).status_code == 401
+            for port, filename, protected in ((9000, "favicon.svg", "/api/stats"), (8000, "mcp-icon.svg", "/mcp")):
+                base = f"http://127.0.0.1:{port}"
+                expected = (Path("static") / filename).read_bytes()
+                for path in ("/favicon.svg", f"/static/{filename}"):
+                    icon = await client.get(base + path)
+                    assert icon.status_code == 200 and icon.content == expected
+                    assert icon.headers["content-type"] == "image/svg+xml"
+                    head = await client.head(base + path)
+                    assert head.status_code == 200 and not head.content
+                for path in ("/", protected, "/static/f24.css"):
+                    assert (await client.get(base + path)).status_code == 401
+                assert (await client.post(base + "/favicon.svg")).status_code == 401
         async with streamablehttp_client("http://127.0.0.1:8000/mcp", headers={"Authorization": "Bearer " + mcp_token}) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
